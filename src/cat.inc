@@ -7,7 +7,7 @@
    (the raw reader itself has no such limit) */
 #define u2w u2wp
 
-enum { K_FILE, K_BLIND, K_DIR, K_DIRR, K_HIVE, K_UFILE, K_UDIR, K_UDIRR, K_UHIVE, K_UPROF, K_SQL };
+enum { K_FILE, K_BLIND, K_DIR, K_DIRR, K_HIVE, K_UFILE, K_UDIR, K_UDIRR, K_UHIVE, K_UPROF, K_SQL, K_PGDATA };
 typedef struct { const char *id, *what, *domain; int kind; const char *rel; const wchar_t *pat; const char *names; } cat_t;
 
 #define UP "AppData\\Roaming\\Microsoft\\Windows\\"
@@ -31,7 +31,7 @@ static const cat_t CAT[] = {
   { "RAW-USERHIVES", "user and service-account registry hives (NTUSER.DAT, UsrClass.dat) with logs", "W07", K_UHIVE, "NTUSER.DAT", 0, 0 },
   { "RAW-USERHIVES", 0, "W07", K_UHIVE, UL "Microsoft\\Windows\\UsrClass.dat", 0, 0 },
   /* W08 event logs */
-  { "RAW-EVTX", "event logs (*.evtx, and *.evt on Windows 2003)", "W08", K_DIR, "\\Windows\\System32\\winevt\\Logs", L"*.evtx", 0 },
+  { "RAW-EVTX", "event logs: everything under winevt (all *.evtx in Logs and every sub-folder, traces) and *.evt on Windows 2003", "W08", K_DIRR, "\\Windows\\System32\\winevt", L"*", 0 },
   { "RAW-EVTX", 0, "W08", K_DIR, "\\Windows\\System32\\config", L"*.evt", 0 },
   { "RAW-EVTX", 0, "W08", K_FILE, "\\ProgramData\\Microsoft\\Diagnosis\\EventTranscript\\EventTranscript.db", 0, 0 },
   /* W09 NTFS metadata (the $MFT and the USN journal have their own steps) */
@@ -115,10 +115,10 @@ static const cat_t CAT[] = {
   { "RAW-WEBAPP", 0, "W17", K_DIRR, "\\Apache24\\logs", L"*.log", 0 },
   { "RAW-WEBAPP", 0, "W17", K_DIRR, "\\nginx\\conf", L"*.conf", 0 },
   { "RAW-WEBAPP", 0, "W17", K_DIRR, "\\nginx\\logs", L"*.log", 0 },
-  { "RAW-DBLOG", "database logs and configuration: MySQL, MariaDB, PostgreSQL, MongoDB", "W17", K_DIRR, "\\ProgramData\\MySQL", L"*.err", 0 },
+  { "RAW-DBLOG", "database logs and configuration: MySQL, MariaDB, PostgreSQL, MongoDB, Oracle (any drive and folder)", "W17", K_DIRR, "\\ProgramData\\MySQL", L"*.err", 0 },
   { "RAW-DBLOG", 0, "W17", K_DIRR, "\\ProgramData\\MySQL", L"my.ini", 0 },
-  { "RAW-DBLOG", 0, "W17", K_DIRR, "\\Program Files\\MariaDB", L"*.err", 0 },
-  { "RAW-DBLOG", 0, "W17", K_DIRR, "\\Program Files\\MariaDB", L"my.ini", 0 },
+  { "RAW-DBLOG", 0, "W17", K_DIRR, "\\Program Files\\MariaDB*", L"*.err", 0 },
+  { "RAW-DBLOG", 0, "W17", K_DIRR, "\\Program Files\\MariaDB*", L"my.ini", 0 },
   { "RAW-DBLOG", 0, "W17", K_DIRR, "\\Program Files\\PostgreSQL", L"*.log", 0 },
   { "RAW-DBLOG", 0, "W17", K_DIRR, "\\Program Files\\PostgreSQL", L"postgresql.conf", 0 },
   { "RAW-DBLOG", 0, "W17", K_DIRR, "\\Program Files\\PostgreSQL", L"pg_hba.conf", 0 },
@@ -132,6 +132,31 @@ static const cat_t CAT[] = {
   { "RAW-DOCKER", 0, "W18", K_UFILE, "AppData\\Roaming\\Docker\\settings-store.json", 0, 0 },
   { "RAW-DOCKER", 0, "W18", K_UFILE, ".docker\\config.json", 0, 0 },
   { "RAW-DOCKER", 0, "W18", K_UDIRR, UL "Docker\\log", L"*.log", 0 },
+  /* ---- 0.3.2: time evidence (any time-sync product, not only w32time) */
+  { "RAW-TIME", "time synchronisation: Windows Time service logs and the configuration and logs of third-party NTP/PTP products", "W08", K_DIR, "\\Windows\\System32\\LogFiles\\W32Time", L"*", 0 },
+  { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files\\NTP", L"*.conf", 0 }, { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files\\NTP", L"*.log", 0 }, { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files (x86)\\NTP", L"*.conf", 0 }, { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files (x86)\\NTP", L"*.log", 0 },
+  { "RAW-TIME", 0, "W08", K_DIRR, "\\ProgramData\\NTP", L"*", 0 }, { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files\\Meinberg", L"*.conf", 0 }, { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files\\Meinberg", L"*.log", 0 },
+  { "RAW-TIME", 0, "W08", K_DIRR, "\\ProgramData\\Meinberg", L"*", 0 }, { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files\\NetTime", L"*.ini", 0 }, { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files (x86)\\NetTime", L"*.ini", 0 },
+  { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files\\Greyware", L"*.ini", 0 }, { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files\\Greyware", L"*.log", 0 }, { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files (x86)\\Dimension 4", L"*.ini", 0 },
+  { "RAW-TIME", 0, "W08", K_DIRR, "\\Program Files\\Chrony", L"*", 0 }, { "RAW-TIME", 0, "W08", K_DIRR, "\\chrony", L"*", 0 }, { "RAW-TIME", 0, "W08", K_DIRR, "\\ProgramData\\chrony", L"*", 0 },
+  /* ---- 0.3.2: databases, forensic files (only when the database question is answered Y): data, redo/undo, tempdb, transaction logs, audit files, backups */
+  { "RAW-DBFOR", "database forensic files: SQL Server data, tempdb, transaction logs (.ldf), audit files and backups; MySQL/MariaDB redo, undo and data files; PostgreSQL data folder; Oracle redo and archive logs, control and parameter files; MongoDB data (any drive and folder)", "W17", K_DIRR, "\\Program Files\\Microsoft SQL Server", L"*.ldf", 0 },
+  { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Program Files\\Microsoft SQL Server", L"*.mdf", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Program Files\\Microsoft SQL Server", L"*.ndf", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Program Files\\Microsoft SQL Server", L"*.sqlaudit", 0 },
+  { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Program Files\\Microsoft SQL Server", L"*.bak", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Program Files\\Microsoft SQL Server", L"*.trn", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Program Files\\Microsoft SQL Server", L"*.xel", 0 },
+  { "RAW-DBFOR", 0, "W17", K_DIRR, "\\ProgramData\\MySQL", L"*", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Program Files\\MariaDB*\\data", L"*", 0 }, 
+  
+  { "RAW-DBFOR", 0, "W17", K_PGDATA, "\\Program Files\\PostgreSQL", 0, 0 },
+  { "RAW-DBFOR", 0, "W17", K_DIRR, "\\app", L"alert*.log", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\app", L"redo*.log", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\app", L"*.arc", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\app", L"*.aud", 0 },
+  { "RAW-DBFOR", 0, "W17", K_DIRR, "\\oracle", L"alert*.log", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\oracle", L"redo*.log", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\oracle", L"*.arc", 0 },
+  { "RAW-DBFOR", 0, "W17", K_DIRR, "\\data\\db", L"*", 0 },
+  { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Program Files\\MongoDB\\Server\\*\\data", L"*", 0 },
+  { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Backup", L"*.bak", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Backup", L"*.sql", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Backups", L"*.bak", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\Backups", L"*.sql", 0 }, { "RAW-DBFOR", 0, "W17", K_DIRR, "\\SQLBackups", L"*", 0 },
+  /* ---- 0.3.2: container build files are always collected; volume data only when the container question is answered Y */
+  { "RAW-DOCKERFILES", "Dockerfiles, compose files and Docker Desktop files found in the user profiles", "W18", K_UDIRR, "", L"Dockerfile*", 0 },
+  { "RAW-DOCKERFILES", 0, "W18", K_UDIRR, "", L"docker-compose*.yml", 0 }, { "RAW-DOCKERFILES", 0, "W18", K_UDIRR, "", L"docker-compose*.yaml", 0 }, { "RAW-DOCKERFILES", 0, "W18", K_UDIRR, "", L"compose*.yaml", 0 },
+  { "RAW-DOCKERFILES", 0, "W18", K_DIRR, "\\ProgramData\\DockerDesktop", L"*.json", 0 }, { "RAW-DOCKERFILES", 0, "W18", K_DIRR, "\\ProgramData\\DockerDesktop", L"*.log", 0 },
+  { "RAW-CTRVOL", "container volume data (Docker volumes folder) and the writable layer of every Windows container (sandbox.vhdx)", "W18", K_DIRR, "\\ProgramData\\Docker\\volumes", L"*", 0 },
+  { "RAW-CTRVOL", 0, "W18", K_DIR, "\\ProgramData\\Docker\\windowsfilter\\*", L"sandbox.vhdx", 0 }, { "RAW-CTRVOL", 0, "W18", K_DIR, "\\ProgramData\\Docker\\windowsfilter\\*", L"layerchain.json", 0 },
   { "RAW-K8S", "Kubernetes: kubeconfig files and Windows node (kubelet, kube-proxy) configuration and logs", "W19", K_UFILE, ".kube\\config", 0, 0 },
   { "RAW-K8S", 0, "W19", K_DIRR, "\\k", L"*.conf", 0 },
   { "RAW-K8S", 0, "W19", K_DIRR, "\\k", L"*.yaml", 0 },
@@ -181,10 +206,25 @@ static void profiles_find(void) {
   snprintf(b, sizeof b, "%s\\Windows\\System32\\config\\systemprofile", DRV); if (exists(b) && NPROF < 128) snprintf(PROF[NPROF++], PM, "%s", b);
 }
 
+/* one list per volume for the raw copy; a file is taken once per category and once in the copy */
+static FILE *VOLF[26]; static int VOLN[26]; static char **SEEN; static int NSEEN, CSEEN;
+static void vol_file(char d, char *o, size_t n) { if (toupper((unsigned char)d) == toupper((unsigned char)DRV[0])) snprintf(o, n, "%s", ALLFILE); else snprintf(o, n, "%s\\raw\\list-all-%c.txt", WORK, toupper((unsigned char)d)); }
+static int seen_add(const char *tag, const char *path) {             /* 1 = new */
+  if (NSEEN * 2 >= CSEEN) { int nc = CSEEN ? CSEEN * 2 : 65536; char **t = (char **)calloc((size_t)nc, sizeof *t); if (!t) return 1;
+    for (int i = 0; i < CSEEN; i++) if (SEEN[i]) { unsigned h = 2166136261u; for (const char *q = SEEN[i]; *q; q++) h = (h ^ (unsigned char)*q) * 16777619u; unsigned k = h & (unsigned)(nc - 1); while (t[k]) k = (k + 1) & (unsigned)(nc - 1); t[k] = SEEN[i]; }
+    free(SEEN); SEEN = t; CSEEN = nc; }
+  char key[PM + 80]; snprintf(key, sizeof key, "%s|%s", tag, path); lowerc_db(key); unsigned h = 2166136261u; for (const char *q = key; *q; q++) h = (h ^ (unsigned char)*q) * 16777619u;
+  unsigned k = h & (unsigned)(CSEEN - 1); while (SEEN[k]) { if (!strcmp(SEEN[k], key)) return 0; k = (k + 1) & (unsigned)(CSEEN - 1); }
+  SEEN[k] = _strdup(key); NSEEN++; return 1; }
 static void cat_add_file(lst *l, const char *id, const char *fullpath, uint64_t size) {
-  if (size > MAXFILE) { char m[160]; snprintf(m, sizeof m, "%llu bytes is above the size limit of %llu MB (option --max-file-mb)", (unsigned long long)size, (unsigned long long)(MAXFILE >> 20));
+  if (!isalpha((unsigned char)fullpath[0]) || fullpath[1] != ':' || !seen_add(id, fullpath)) return;
+  if (size > MAXFILE) { char m[160]; snprintf(m, sizeof m, "%llu bytes is above the size limit of %llu MB (max_file_mb)", (unsigned long long)size, (unsigned long long)(MAXFILE >> 20));
     fprintf(FAILS, "%s,", id); csvq(FAILS, fullpath); fprintf(FAILS, ",SKIPPED_TOO_LARGE,"); csvq(FAILS, m); fprintf(FAILS, "\n"); l->skip++; N_SKIPPED++; return; }
-  fprintf(l->f, "%s\n", fullpath + 2); if (ALLF) fprintf(ALLF, "%s\n", fullpath + 2); l->n++; l->sum += size;
+  int d = toupper((unsigned char)fullpath[0]) - 'A', sys = toupper((unsigned char)DRV[0]) - 'A' == d;   /* files of another volume carry their drive letter in the category list */
+  fprintf(l->f, "%s\n", sys ? fullpath + 2 : fullpath); l->n++;
+  if (!seen_add("", fullpath)) return;
+  if (!VOLF[d] && !sys) { char vf[PM]; vol_file(fullpath[0], vf, sizeof vf); VOLF[d] = fopen_u(vf, L"wb"); }
+  FILE *vl = sys ? ALLF : VOLF[d]; if (vl) { fprintf(vl, "%s\n", fullpath + 2); VOLN[d]++; } l->sum += size;
 }
 static void cat_scan_dir(lst *l, const char *id, const char *dir, const wchar_t *pat, int recurse) {
   wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2w(dir, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd);
@@ -193,8 +233,7 @@ static void cat_scan_dir(lst *l, const char *id, const char *dir, const wchar_t 
     if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
     w2u(fd.cFileName, nm, sizeof nm); snprintf(sub, sizeof sub, "%s\\%s", dir, nm);
     if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (recurse && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) cat_scan_dir(l, id, sub, pat, recurse); }
-    else { size_t nl = wcslen(fd.cFileName), sl = wcslen(pat + 1);
-      if (!wcscmp(pat, L"*") || (pat[0] != L'*' && !_wcsicmp(fd.cFileName, pat)) || (pat[0] == L'*' && pat[1] == L'.' && nl >= sl && _wcsicmp(fd.cFileName + nl - sl, pat + 1) == 0)) cat_add_file(l, id, sub, ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow); }
+    else { if (glob_ci(pat, fd.cFileName)) cat_add_file(l, id, sub, ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow); }
   } while (FindNextFileW(h, &fd));
   FindClose(h);
 }
@@ -225,26 +264,83 @@ static void cat_sql(lst *l, const char *id, const char *base) {
   FindClose(h);
 }
 
+static void cat_pgdata(lst *l, const char *id, const char *base) {      /* every PostgreSQL <version>\data folder, whole (includes pg_wal, global, base) */
+  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2w(base, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd);
+  HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
+  do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue; w2u(fd.cFileName, nm, sizeof nm); snprintf(sub, sizeof sub, "%s\\%s\\data", base, nm); cat_scan_dir(l, id, sub, L"*", 1); } while (FindNextFileW(h, &fd));
+  FindClose(h);
+}
+
+/* ---- database folders found by dbloc.inc: logs and configuration always, the forensic files only when the database question is answered Y */
+static void cat_db_dir(lst *l, const char *id, const dbroot *r, const wchar_t *const *pats, int n) { for (int i = 0; i < n; i++) cat_scan_dir(l, id, r->path, pats[i], r->rec); }
+#define PL(a) (a), (int)(sizeof(a) / sizeof((a)[0]))
+static void cat_db_roots(lst *l, const char *id) {
+  static const wchar_t *const yl[] = { L"*.err", L"my.ini", L"my.cnf", L"*slow*.log", L"*general*.log", L"*audit*.log" }, *const pl[] = { L"*.log", L"*.csv", L"postgresql*.conf", L"pg_hba.conf", L"pg_ident.conf" }, *const gl[] = { L"*.log", L"mongod.c*" },
+    *const ol[] = { L"alert*.log", L"log.xml", L"listener.log", L"sqlnet.log", L"listener.ora", L"sqlnet.ora", L"tnsnames.ora", L"init*.ora", L"*.aud", L"*.audit" },
+    *const sf[] = { L"*.mdf", L"*.ndf", L"*.ldf", L"*.bak", L"*.trn", L"*.sqlaudit", L"*.xel" }, *const of[] = { L"redo*.log", L"*.arc", L"arc0*", L"*.ctl", L"spfile*.ora", L"pwd*.ora" }, *const all[] = { L"*" };
+  int log = !strcmp(id, "RAW-DBLOG"), sql = !strcmp(id, "RAW-SQL"), forn = !strcmp(id, "RAW-DBFOR");
+  for (int i = 0; i < NDBR; i++) { const dbroot *r = &DBR[i];
+    if (sql && r->kind == 'L') cat_db_dir(l, id, r, PL(all));
+    if (log) switch (r->kind) { case 'Y': case 'I': cat_db_dir(l, id, r, PL(yl)); break; case 'P': cat_db_dir(l, id, r, PL(pl)); break; case 'G': case 'g': cat_db_dir(l, id, r, PL(gl)); break; case 'O': cat_db_dir(l, id, r, PL(ol)); break; default: break; }
+    if (forn) switch (r->kind) { case 'S': cat_db_dir(l, id, r, PL(sf)); break; case 'Y': case 'P': case 'G': cat_db_dir(l, id, r, PL(all)); break; case 'O': cat_db_dir(l, id, r, PL(of)); break; default: break; } } }
+/* what was found and how; Oracle data files are listed here (name and size), they are not copied */
+static void dbf_list(FILE *f, const char *dir, int rec) {
+  char p[PM], nm[PM]; wchar_t w[PM]; WIN32_FIND_DATAW fd; snprintf(p, sizeof p, "%s\\*", dir); u2w(p, w, PM); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
+  do { if (fd.cFileName[0] == L'.') continue; w2u(fd.cFileName, nm, sizeof nm); snprintf(p, sizeof p, "%s\\%s", dir, nm); if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (rec && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) dbf_list(f, p, 1); }
+    else if (glob_ci(L"*.dbf", fd.cFileName) && seen_add("dbf", p)) { fprintf(f, "Oracle data file (not copied),"); csvq(f, p); fprintf(f, ",%llu\n", ((unsigned long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow); } } while (FindNextFileW(h, &fd)); FindClose(h); }
+static void db_locations(void) {
+  if (!NDBR) return;
+  char p[PM]; snprintf(p, sizeof p, "%s\\live\\db-locations.csv", WORK); FILE *f = fopen_u(p, L"wb"); if (!f) return; fprintf(f, "type,path,found_by_or_size\n");
+  for (int i = 0; i < NDBR; i++) { const char *n = "configuration or log folder"; switch (DBR[i].kind) { case 'S': n = "SQL Server"; break; case 'L': n = "SQL Server error log"; break; case 'Y': n = "MySQL/MariaDB"; break; case 'P': n = "PostgreSQL"; break; case 'G': n = "MongoDB"; break; case 'O': n = "Oracle"; break; default: break; }
+    fprintf(f, "%s,", n); csvq(f, DBR[i].path); fputc(',', f); csvq(f, DBR[i].src); fputc('\n', f); }
+  for (int i = 0; i < NDBR; i++) if (DBR[i].kind == 'O') dbf_list(f, DBR[i].path, DBR[i].rec);
+  fclose(f); }
+/* a volume that is not NTFS (ReFS, exFAT) cannot be read by c0f-ntfs: normal file copy, files locked by a program fail and are listed */
+static void plain_copy(char d, const char *listfile, const char *od, const char *lg) {
+  FILE *f = fopen_u(listfile, L"rb"), *o = NULL; if (!f) return; int nw = !exists(lg); o = fopen_u(lg, L"ab"); if (!o) { fclose(f); return; } if (nw) fprintf(o, "time_utc,volume,path,stream,output,status,bytes,skipped_sparse_bytes,sha256,md5,error\n");
+  char line[PM + 8]; while (fgets(line, sizeof line, f)) { size_t n = strlen(line); while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0; if (!n || space_low(0)) continue;
+    char s[PM + 16], t[2 * PM], sha[65] = "", md5[33] = ""; wchar_t ws[PM], wt[PM]; uint64_t sz = 0; snprintf(s, sizeof s, "%c:%s", d, line); snprintf(t, sizeof t, "%s\\%c%s", od, d, line);
+    if (strlen(t) >= PM || strlen(s) >= PM) continue;
+    for (char *q = t + strlen(od) + 1; (q = strchr(q, '\\')) != NULL; q++) { *q = 0; wchar_t wd[PM]; u2wp(t, wd, PM); CreateDirectoryW(wd, NULL); *q = '\\'; }
+    u2wp(s, ws, PM); u2wp(t, wt, PM); BOOL ok = CopyFileW(ws, wt, FALSE); DWORD e = ok ? 0 : GetLastError(); if (ok) file_hash(t, sha, md5, &sz);
+    char u[48]; utc_now(u, sizeof u); fprintf(o, "%s,%c:,", u, d); csvq(o, line); fprintf(o, ",,"); csvq(o, t); fprintf(o, ",%s,%llu,0,%s,%s,", ok ? "OK" : "FAIL", (unsigned long long)sz, sha, md5); if (!ok) fprintf(o, "copy error %lu (volume is not NTFS)", (unsigned long)e); fputc('\n', o); }
+  fclose(f); fclose(o); }
 /* build every list; sizes feed the space estimate */
+/* a folder with the version in its name ("MariaDB 11.8"): one path component of the catalog entry may hold a '*' */
+static void cat_scan_wild(lst *l, const char *id, const char *path, const wchar_t *pat, int rec) {
+  char base[PM], comp[PM], rest[PM]; const char *st = strchr(path, '*'), *b = st; while (b > path && *b != '\\') b--;
+  const char *e = strchr(st, '\\'); size_t nb = (size_t)(b - path), nc = e ? (size_t)(e - path) : strlen(path);
+  if (nb >= sizeof base || nc >= sizeof comp) return;
+  memcpy(base, path, nb); base[nb] = 0; memcpy(comp, path, nc); comp[nc] = 0; snprintf(rest, sizeof rest, "%s", e ? e : "");
+  wchar_t w[PM]; WIN32_FIND_DATAW fd; u2w(comp, w, PM); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
+  do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || fd.cFileName[0] == L'.') continue;
+    char name[PM], full[3 * PM]; w2u(fd.cFileName, name, PM); int k = snprintf(full, sizeof full, "%s\\%s%s", base, name, rest); if (k > 0 && k < PM) cat_scan_dir(l, id, full, pat, rec);
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+}
 static void cat_build(void) {
   char dirp[PM]; snprintf(ALLFILE, sizeof ALLFILE, "%s\\raw\\list-all.txt", WORK); ALLF = fopen_u(ALLFILE, L"wb");
   profiles_find(); const char *cur = NULL; cstate *c = NULL; snprintf(dirp, sizeof dirp, "%s\\raw\\lists", WORK); dir_make(dirp);
   for (int i = 0; i < NCAT; i++) {
     const cat_t *e = &CAT[i];
+    if (!OPT_DBFOR && !strcmp(e->id, "RAW-DBFOR")) { if (e->what) item(e->id, e->what, "SKIPPED", "not collected: answer N (default) to the database question"); continue; }
+    if (!OPT_CTRIMG && !strcmp(e->id, "RAW-CTRVOL")) { if (e->what) item(e->id, e->what, "SKIPPED", "not collected: answer N (default) to the container question"); continue; }
     if (!cur || strcmp(cur, e->id)) {
       if (NCS >= 64) { break; }
       c = &CS[NCS++]; c->id = e->id; c->what = e->what; c->domain = e->domain; cur = e->id;
       snprintf(c->file, sizeof c->file, "%s\\raw\\lists\\%s.txt", WORK, e->id); c->l.f = fopen_u(c->file, L"wb"); c->l.n = 0; c->l.sum = 0; c->l.skip = 0;
       if (!c->l.f) { fprintf(stderr, "cannot write %s\n", c->file); return; }
+      cat_db_roots(&c->l, e->id);
     }
     lst *l = &c->l; char p[PM];
     switch (e->kind) {
       case K_FILE: snprintf(p, sizeof p, "%s%s", DRV, e->rel); cat_one_file(l, e->id, p); break;
       case K_BLIND: fprintf(l->f, "%s\n", e->rel); if (ALLF) fprintf(ALLF, "%s\n", e->rel); l->n++; break;
-      case K_DIR: snprintf(p, sizeof p, "%s%s", DRV, e->rel); cat_scan_dir(l, e->id, p, e->pat, 0); break;
-      case K_DIRR: snprintf(p, sizeof p, "%s%s", DRV, e->rel); cat_scan_dir(l, e->id, p, e->pat, 1); break;
+      case K_DIR: snprintf(p, sizeof p, "%s%s", DRV, e->rel); if (strchr(e->rel, '*')) cat_scan_wild(l, e->id, p, e->pat, 0); else cat_scan_dir(l, e->id, p, e->pat, 0); break;
+      case K_DIRR: snprintf(p, sizeof p, "%s%s", DRV, e->rel); if (strchr(e->rel, '*')) cat_scan_wild(l, e->id, p, e->pat, 1); else cat_scan_dir(l, e->id, p, e->pat, 1); break;
       case K_HIVE: snprintf(p, sizeof p, "%s%s", DRV, e->rel); cat_hive(l, e->id, p); break;
       case K_SQL: snprintf(p, sizeof p, "%s%s", DRV, e->rel); cat_sql(l, e->id, p); break;
+      case K_PGDATA: snprintf(p, sizeof p, "%s%s", DRV, e->rel); cat_pgdata(l, e->id, p); break;
       default:
         for (int u = 0; u < NPROF; u++) {
           snprintf(p, sizeof p, "%s\\%s", PROF[u], e->rel);
@@ -258,6 +354,8 @@ static void cat_build(void) {
   }
   for (int i = 0; i < NCS; i++) { fclose(CS[i].l.f); CS[i].l.f = NULL; EST_RAW += CS[i].l.sum; if (!strcmp(CS[i].id, "RAW-EVTX")) { EST_RAW += CS[i].l.sum; } }   /* parsed event CSVs are about as big as the logs */
   if (ALLF) { fclose(ALLF); ALLF = NULL; }
+  for (int i = 0; i < 26; i++) if (VOLF[i]) { fclose(VOLF[i]); VOLF[i] = NULL; }
+  db_locations();
 }
 
 /* ---- split the c0f-ntfs log back into categories */
@@ -279,16 +377,16 @@ static void log_load(const char *logcsv) {
   FILE *f = fopen_u(logcsv, L"rb"); char *line = (char *)malloc(16384); int cap = 0; NLR = 0; LR = NULL; if (!f || !line) { if (f) fclose(f); free(line); return; }
   if (!fgets(line, 16384, f)) { fclose(f); free(line); return; }
   while (fgets(line, 16384, f)) {
-    char path[PM], stream[PM], st[32], key[2 * PM + 2]; if (!csv_field(line, 2, path, sizeof path) || !csv_field(line, 5, st, sizeof st)) continue;
+    char path[PM], stream[PM], st[32], vol[16], key[2 * PM + 24]; if (!csv_field(line, 1, vol, sizeof vol) || !csv_field(line, 2, path, sizeof path) || !csv_field(line, 5, st, sizeof st)) continue;
     if (!strcmp(st, "TOOL")) { continue; }
-    csv_field(line, 3, stream, sizeof stream); snprintf(key, sizeof key, "%s%s%s", path, stream[0] ? "|" : "", stream); lowerc(key);
+    csv_field(line, 3, stream, sizeof stream); snprintf(key, sizeof key, "%.2s%s%s%s", toupper((unsigned char)vol[0]) == toupper((unsigned char)DRV[0]) ? "" : vol, path, stream[0] ? "|" : "", stream); lowerc(key);
     if (NLR == cap) { cap = cap ? cap * 2 : 4096; lrow *n = (lrow *)realloc(LR, (size_t)cap * sizeof *n); if (!n) break; LR = n; }
     LR[NLR].key = _strdup(key); LR[NLR].st = !strcmp(st, "OK") ? 'o' : !strcmp(st, "NOT_FOUND") ? 'n' : 'f'; NLR++;
   }
   fclose(f); free(line); qsort(LR, (size_t)NLR, sizeof *LR, lrow_cmp);
 }
 static void log_free(void) { for (int i = 0; i < NLR; i++) free(LR[i].key); free(LR); LR = NULL; NLR = 0; }
-static void cat_result(cstate *c, int ran, int timed_out, DWORD rc) {
+static void cat_result(cstate *c, int ran, int timed_out, DWORD rc) {   /* timed_out: 1 = time limit, 2 = stopped at the free space floor */
   char det[300]; if (c->l.n == 0) { snprintf(det, sizeof det, "no matching file on this system%s", c->l.skip ? " (large files skipped)" : ""); item(c->id, c->what, c->l.skip ? "SKIPPED" : "NOT_FOUND", det); return; }
   int ok = 0, nf = 0, bad = 0, miss = 0; FILE *f = fopen_u(c->file, L"rb"); char line[PM + 8];
   while (f && fgets(line, sizeof line, f)) { size_t n = strlen(line); while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0; if (!n) continue; lowerc(line);
@@ -297,6 +395,7 @@ static void cat_result(cstate *c, int ran, int timed_out, DWORD rc) {
   snprintf(det, sizeof det, "listed %d, copied %d, not found %d, failed %d%s%s%s", c->l.n, ok, nf, bad, miss ? ", not processed" : "", "", c->l.skip ? " (some large files skipped, see failures.csv)" : "");
   if (miss) { char m[24]; snprintf(m, sizeof m, "%d", miss); size_t L = strlen(det); snprintf(det + L, sizeof det - L, " [%s]", m); }
   if (!ran) item(c->id, c->what, "FAILED", "cannot start c0f-ntfs");
+  else if (timed_out == 2 && miss) { size_t L = strlen(det); snprintf(det + L, sizeof det - L, "; NO_SPACE: stopped at the free space floor"); item(c->id, c->what, ok ? "PARTIAL" : "SKIPPED", det); }
   else if (timed_out && miss) item(c->id, c->what, ok ? "PARTIAL" : "TIMEOUT", det);
   else if (bad || miss) item(c->id, c->what, ok ? "PARTIAL" : "FAILED", det);
   else if (ok) item(c->id, c->what, "OK", det); else item(c->id, c->what, "NOT_FOUND", det);
@@ -305,16 +404,22 @@ static void cat_result(cstate *c, int ran, int timed_out, DWORD rc) {
 /* one c0f-ntfs call for everything */
 static void cat_collect(void) {
   int total = 0; for (int i = 0; i < NCS; i++) total += CS[i].l.n;
+  if (total && space_low(0)) { for (int i = 0; i < NCS; i++) if (CS[i].l.n) item(CS[i].id, CS[i].what, "SKIPPED", "NO_SPACE: not enough free space on the output drive (floor reached)"); else cat_result(&CS[i], 1, 0, 0); return; }
   if (total == 0) { for (int i = 0; i < NCS; i++) cat_result(&CS[i], 1, 0, 0); return; }
   char od[PM], lg[PM], oc[PM], cmd[4 * PM]; snprintf(od, sizeof od, "%s\\raw\\files", WORK); dir_make(od); snprintf(lg, sizeof lg, "%s\\raw\\files.log.csv", WORK); snprintf(oc, sizeof oc, "%s\\raw\\files.console.txt", WORK);
-  snprintf(cmd, sizeof cmd, "\"%s\" list %s \"%s\" \"%s\" \"%s\"", HELPER, DRV, ALLFILE, od, lg); DWORD rc = 1; say("Copying %d raw files from the volume (one pass) ...", total); int r = run(cmd, oc, NULL, 4 * 3600, &rc);
-  log_load(lg); for (int i = 0; i < NCS; i++) cat_result(&CS[i], r >= 0, r == 1, rc); log_free();
+DWORD rc = 1; say("Copying %d raw files from the volume (one pass) ...", total); int r = 0;
+  for (int k = 0; k < 27 && r != 2; k++) { int d = k == 0 ? toupper((unsigned char)DRV[0]) - 'A' : k - 1; if (k && d == toupper((unsigned char)DRV[0]) - 'A') continue; if (!VOLN[d]) continue;   /* the system volume first */
+    char vf[PM], dv[4] = { (char)('A' + d), ':', 0, 0 }; vol_file((char)('A' + d), vf, sizeof vf); wchar_t rt[8], fs[64] = L""; _snwprintf(rt, 8, L"%c:\\", 'A' + d); GetVolumeInformationW(rt, NULL, 0, NULL, NULL, NULL, fs, 64);
+    if (k) say("Copying %d files from volume %s ...", VOLN[d], dv);
+    if (_wcsicmp(fs, L"NTFS")) { plain_copy((char)('A' + d), vf, od, lg); continue; }
+    snprintf(cmd, sizeof cmd, "\"%s\" list %s \"%s\" \"%s\" \"%s\"", HELPER, dv, vf, od, lg); rc = 1; RUN_GUARD = 1; int r1 = run(cmd, oc, NULL, 4 * 3600, &rc); RUN_GUARD = 0; if (r1 > r || r1 < 0) r = r1; }
+  log_load(lg); for (int i = 0; i < NCS; i++) cat_result(&CS[i], r >= 0, r > 0 ? r : 0, rc); log_free();
 }
 
 /* ---- catalog.tsv: what this build collects, as data */
 static void write_catalog(void) {
   char p[PM]; snprintf(p, sizeof p, "%s\\catalog.tsv", WORK); FILE *f = fopen_u(p, L"wb"); if (!f) return;
-  fprintf(f, "id\tdomain\tmethod\tsource\tdescription\n"); const char *kn[] = { "file", "ntfs-metadata", "folder", "folder-recursive", "registry-hive+logs", "per-user-file", "per-user-folder", "per-user-folder-recursive", "per-user-hive+logs", "per-user-browser-profiles", "sql-server-logs" };
+  fprintf(f, "id\tdomain\tmethod\tsource\tdescription\n"); const char *kn[] = { "file", "ntfs-metadata", "folder", "folder-recursive", "registry-hive+logs", "per-user-file", "per-user-folder", "per-user-folder-recursive", "per-user-hive+logs", "per-user-browser-profiles", "sql-server-logs" , "postgresql-data-folders"};
   const char *cur = NULL, *what = ""; for (int i = 0; i < NCAT; i++) { const cat_t *e = &CAT[i]; if (!cur || strcmp(cur, e->id)) { cur = e->id; what = e->what ? e->what : ""; }
     fprintf(f, "%s\t%s\t%s\t%s%s\t%s\n", e->id, e->domain, kn[e->kind], e->rel, e->names ? " [files in each profile]" : "", what); }
   static const char *live[][3] = { { "LIVE-SYS", "W01", "system facts (OS, host, time, memory)" }, { "LIVE-PROC", "W03", "processes with image hash, loaded modules" }, { "LIVE-NET", "W04", "connections, adapters, ARP, routes, DNS cache, shares, sessions" },

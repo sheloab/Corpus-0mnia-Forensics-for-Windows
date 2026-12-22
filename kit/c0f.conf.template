@@ -1,0 +1,36 @@
+# C0F answers file for an unattended run:   c0f.exe --unattended
+# Copy this file to c0f.conf (same folder as c0f.exe), edit the answers, then start: c0f.exe --unattended
+# One answer per line: key=value. A line that starts with # is a comment. Y/N answers: Y or N.
+# A Y/N answer that is neither (for example 'maybe') is reported and the default is kept; a key C0F does not know is reported and ignored.
+# A key that is missing or empty takes the default shown. The password of the archive is always the hostname of the server.
+
+# 1. Memory dump. Needs about the same amount of EXTRA free storage as the installed RAM. Default Y.
+memdump=Y
+
+# 2-4. Incident ID (letters, digits . _ -  max 64), incident name, collector name.
+# Empty = incident ID is the date-time stamp, name is "C0F for Windows on <date-time>", collector is "anonymous".
+incident_id=
+incident_name=
+collector=
+
+# 5. Output folder. default = <kit folder>\<hostname>
+output_folder=default
+
+# 6. Containers: also collect container filesystems, images and volume data (big and slow). Default N.
+# All container configuration is always collected.
+containers_images=N
+
+# 7. Database forensic data (redo/undo, tempdb, transaction logs, audit files, main data files, backups). Default N.
+# Live queries (sessions, accounts) need a login: for an unattended run give it in the environment, never in this file:
+#   C0F_MSSQL_USER, C0F_MSSQL_PW, C0F_MYSQL_USER, C0F_MYSQL_PW, C0F_PG_USER, C0F_PG_PW
+db_forensic=N
+# Databases are searched on every fixed drive, in any folder. Only when one is still missed: name its folder(s), separated by ;
+# db_folders=D:\folder;E:\other folder
+
+# ---- expert settings (not asked in an interactive run; defaults shown) ----
+# archive: N = collect only, no encrypted archive (the working folder stays, NOT encrypted)
+archive=Y
+# max_file_mb: single files above this size are skipped and listed
+max_file_mb=2048
+keep_work=N
+dry_run=N

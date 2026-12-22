@@ -46,25 +46,31 @@ Or open an Administrator command prompt or PowerShell, go to the folder and run:
 
     .\c0f.exe
 
-First it checks its own files (signature and SHA-256 of every kit file). `KIT INTEGRITY: VERIFIED` is what you want. A test build shows
-"VERIFIED but NOT the official C0F release key". If the check fails (`COMPROMISED`), C0F warns and still collects; the report says the kit was not trusted: get a fresh copy of the release, verify it (step 1) and run again if you can.
+There are no options to learn: you start C0F and answer questions. First it checks its own files (signature and SHA-256 of every kit file). `KIT INTEGRITY: VERIFIED` is what you want. A test build shows
+"VERIFIED but NOT the official C0F release key". If the check fails, C0F shows a warning: the integrity of the tools may be compromised, changed or tampered with, which can affect the integrity of the collected data. Download the kit again from the official repository. C0F then continues anyway (status COMPROMISED).
 
-## Step 4 - answer the questions (Enter = default)
+To check the kit and nothing else: `.\c0f.exe --verify` (or `--self-test`). It writes `kit_verify_report.log` (host, IP, date, time, result) in the kit folder and stops.
 
-| Question | What to type | If you press Enter |
-|---|---|---|
-| Case ID | letters, digits, `.` `_` `-` (max 64), e.g. `2026Dec17` | date-time stamp, e.g. `20261217-101530` |
-| Incident name | free text (max 120), e.g. `Case on XYZ123. Ltd` | `C0F for Windows on 2026-12-17 10:15:30` |
-| Collector name | your name or alias (max 64), e.g. `Anynymous007` | `anonymous` |
+## Step 4 - answer the questions (Enter after each answer; Enter alone = the default)
+
+| # | Question | What to type | If you press Enter |
+|---|---|---|---|
+| 1 | Memory dump | **Enter = take the dump**, `N` = skip. C0F first shows the installed RAM and says the dump needs about the same amount of EXTRA free storage | the memory dump is taken |
+| 2 | Incident ID | letters, digits, `.` `_` `-` (max 64), e.g. `2026Dec17` | date-time stamp, e.g. `20261217-101530` |
+| 3 | Incident name | free text (max 120), e.g. `Case on XYZ123. Ltd` | `C0F for Windows on 2026-12-17 10:15:30` |
+| 4 | Collector name | your name or alias (max 64) | `anonymous` |
+| 5 | Output folder | the default (`<kit folder>\<hostname>`) is shown: `Y` or Enter keeps it; `N` lets you type another path, then confirm with `Y` (`N` asks for the path again) | the default folder |
+| 6 | Containers (only asked when Docker is found) | `Y` also collects container images, filesystems and volume data (big and slow). All container configuration is always collected | `N`; no answer in 2 minutes = `N` |
+| 7 | Database forensic data (only asked when a database is found) | `Y` also collects transaction logs, tempdb, audit files, main data files, backups and, with a login you type per database, live sessions and users. No table contents; the login stays in memory | `N`; no answer in 2 minutes = `N` |
 
 Then read the **warning screen** (output folder, space needed and free, archive name, password) and type `YES`. Anything else aborts and nothing is collected.
-The output folder is `<kit folder>\<HOSTNAME>` unless you start with `--out E:\case`. C0F creates it wherever it runs, and says so if it has to use another folder.
+The question order and wording are the same on Linux and Windows (a question about something this system does not have is not asked).
 
 ## Step 5 - wait
 
 Nothing more to type. The order follows how fast evidence disappears: **RAM image first** (a signed driver is loaded for a few minutes),
-then live state (processes, network, services, accounts, registry values), then raw copies of locked files (registry hives, event
-logs, `$MFT`, USN journal, Prefetch, browser data ...), then parsers and analysis, then the report and the archive. In the lab a full run took about 5 to 15 minutes; a busy system with a large RAM takes longer. Do not shut the machine down while it runs.
+then live state (processes, network, services, accounts, registry values), then raw copies of locked files (registry hives, all event
+logs as the original `.evtx` files AND parsed to CSV, `$MFT`, USN journal, Prefetch, browser data ...), then parsers and analysis, then the report and the archive. In the lab a full run took about 5 to 15 minutes; a busy system with a large RAM takes longer. Every item has a fixed safety time limit and the report shows how long each item took. Ctrl+C stops C0F and keeps what was collected so far. Items with nothing to collect are still listed (EMPTY / NOT_FOUND) and the HTML report shows "no data found". Do not shut the machine down while it runs.
 
 ## Step 6 - the result
 
@@ -73,8 +79,8 @@ At the end you get one line per step and `COLLECTION FINISHED - status: COMPLETE
     <HOST>_<IP>_<date>_<time>-<5 digits>_UTC<offset>.7z         the evidence (AES-256, file names encrypted)
     ... .sha256     ... .report.txt     ... .custody.txt         hash, readable report, chain-of-custody summary
 
-**The default password is the short host name** (use `--password` or `--password-prompt` to set your own). The report and the custody
-file show the Case ID, Incident name and Collector name you entered.
+**The password is the real short host name**, exactly as Windows reports it (the host name in the file names may have unsafe characters replaced by `-`; the password is the real name). The report and the custody
+file show the Incident ID, Incident name and Collector name you entered.
 
 ## Step 7 - take the result and check it
 
@@ -96,11 +102,13 @@ red warning but still opens). Start with `report.txt`; every parsed artefact is 
 
 ## Unattended run (no questions at all)
 
-    c0f.exe --yes --out E:\case
-    c0f.exe --yes --case 2026Dec17 --incident "Case on XYZ123. Ltd" --collector Anynymous007 --out E:\case
+Copy `c0f.conf.template` to `c0f.conf` (same folder as `c0f.exe`), write the answers (`memdump=Y`, `incident_id=...`, `incident_name=...`, `collector=...`, `output_folder=E:\case`, `containers_images=N`, `db_forensic=N`), then:
 
-`--yes` gives anything you did not set its default. `--no-ram` leaves out the RAM image; `--dry-run` shows the warning screen and the
-space estimate and collects nothing - a good first test.
+    .\c0f.exe --unattended
+    .\c0f.exe --unattended E:\answers.conf
+
+A key that is missing takes its default. `dry_run=Y` in the file shows the warning screen and the space estimate and collects nothing - a good first test.
+Never put a database password in the file.
 
 ## If something goes wrong
 
@@ -108,10 +116,10 @@ space estimate and collects nothing - a good first test.
 |---|---|---|
 | `WARNING: C0F is NOT running with administrator rights` | not run as Administrator | collection continues but raw disk, RAM and some system data are missing: use `C0F.cmd` (it elevates) or an Administrator prompt |
 | `WARNING: the kit check did NOT pass` (collection continues) | a kit file is missing or changed, often removed by antivirus | allow the folder in the security product, copy a fresh kit, verify it again |
-| `WARNING: probably not enough free space` | the output disk may be too small | collection continues and lists what could not be written; use `--out` on a bigger external disk, or `--no-ram` |
+| `WARNING: probably not enough free space` | the output disk may be too small | collection continues; large items are skipped or stopped when the free space reaches the floor (listed as `NO_SPACE`); choose a bigger external disk at the output folder question, or answer `N` to the memory dump |
 | `signature NOT checked` (Windows 7, 8.1, Server 2012 R2) | the kit's `minisign.exe` needs update KB2999226 and cannot start; the file hashes are still checked | collection continues; install the update or check the signature on your workstation |
-| exit 2 | wrong option, or a case ID with illegal characters, or you did not type `YES` | read the message; run again |
+| exit 2 | an unknown option, a missing answers file, or you did not type `YES` | read the message; run again |
 | exit 1 | finished, but some items failed (listed in `failures.csv` and the report) | normal on locked or missing items; read the report |
 | exit 6 | the archive could not be created; the working folder is kept (NOT encrypted) | free space and run again; protect the folder |
 
-All options and the order of a run: [REFERENCE.md](REFERENCE.md).
+The order of a run and every item: [REFERENCE.md](REFERENCE.md).

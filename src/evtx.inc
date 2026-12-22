@@ -156,7 +156,7 @@ static void evtx_one(const char *path, FILE *out, FILE *hf, const char *logname,
   unsigned char *ck = (unsigned char *)malloc(65536); bx *b = (bx *)calloc(1, sizeof *b); if (!ck || !b) { fclose(f); free(ck); free(b); return; }
   uint64_t last_chunk_bad = 0;
   for (;;) {
-    size_t got = fread(ck, 1, 65536, f); if (got < 512) break; st->chunks++;
+    size_t got = fread(ck, 1, 65536, f); if (got < 512) break; st->chunks++; if (!(st->chunks & 63) && space_low(0)) { st->bad_chunks++; break; }
     if (memcmp(ck, "ElfChnk", 8)) { int nz = 0; for (int q = 0; q < 512; q++) if (ck[q]) { nz = 1; break; } if (nz) { st->bad_chunks++; last_chunk_bad = 0; } continue; }
     last_chunk_bad = 0;   /* zero-filled = unused space, anything else = damaged */
     uint32_t used = r32(ck + 0x30); if (used > got) used = (uint32_t)got; uint32_t pos = 512; b->ck = ck; b->cklen = (uint32_t)got;
@@ -178,17 +178,19 @@ static void evtx_find(const char *dir, char (*names)[PM], int *n, int max) {   /
   FindClose(h);
 }
 static void parse_evtx_all(void) {
-  static char names[1500][PM]; int n = 0; char root[PM], od[PM]; snprintf(root, sizeof root, "%s\\raw\\files", WORK); evtx_find(root, names, &n, 1500);
+  static char names[4000][PM]; int n = 0; char root[PM], od[PM]; snprintf(root, sizeof root, "%s\\raw\\files", WORK); evtx_find(root, names, &n, 4000);
   if (!n) { item("PARSE-EVTX", "event logs parsed to CSV", "NOT_FOUND", "no .evtx copy to parse"); return; }
-  snprintf(od, sizeof od, "%s\\parsed", WORK); dir_make(od); snprintf(od, sizeof od, "%s\\parsed\\evtx", WORK); dir_make(od);
+  if (no_space("PARSE-EVTX", "event logs parsed to CSV (every event, plus highlights)", 0)) return;
+  snprintf(od, sizeof od, "%s\\parsed", WORK); dir_make(od); snprintf(od, sizeof od, "%s\\parsed\\evtx", WORK); dir_make(od); int stopped = 0;
   char hp[PM]; snprintf(hp, sizeof hp, "%s\\parsed\\events-highlights.csv", WORK); FILE *hf = fopen_u(hp, L"wb"); if (hf) fprintf(hf, "log,%s\n", EV_HEAD);
   evstat tot; memset(&tot, 0, sizeof tot); int files = 0, empty = 0;
-  for (int i = 0; i < n; i++) { const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i]; char csvp[PM]; snprintf(csvp, sizeof csvp, "%s\\parsed\\evtx\\%s.csv", WORK, bn);
+  for (int i = 0; i < n; i++) { if (space_low(0)) { stopped = 1; break; } const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i]; char csvp[PM]; snprintf(csvp, sizeof csvp, "%s\\parsed\\evtx\\%s.csv", WORK, bn); if (exists(csvp)) snprintf(csvp, sizeof csvp, "%s\\parsed\\evtx\\%04d_%s.csv", WORK, i, bn);   /* same file name in two folders: keep both */
     FILE *o = fopen_u(csvp, L"wb"); if (!o) continue; fprintf(o, "%s\n", EV_HEAD); evstat st; memset(&st, 0, sizeof st); evtx_one(names[i], o, hf, bn, &st); fclose(o);
     if (!st.events) empty++; tot.events += st.events; tot.chunks += st.chunks; tot.bad_chunks += st.bad_chunks; tot.bad_records += st.bad_records; tot.tail_records += st.tail_records; files++; }
   if (hf) fclose(hf);
-  char d[300]; snprintf(d, sizeof d, "%d logs, %llu events in parsed\\evtx\\*.csv (%d logs without events), highlights in parsed\\events-highlights.csv; skipped: %llu damaged records, %llu damaged chunks; %llu incomplete trailing records (log was being written during the copy)",
+  char d[360]; snprintf(d, sizeof d, "%d logs, %llu events in parsed\\evtx\\*.csv (%d logs without events), highlights in parsed\\events-highlights.csv; skipped: %llu damaged records, %llu damaged chunks; %llu incomplete trailing records (log was being written during the copy)",
     files, (unsigned long long)tot.events, empty, (unsigned long long)tot.bad_records, (unsigned long long)tot.bad_chunks, (unsigned long long)tot.tail_records);
-  item("PARSE-EVTX", "event logs parsed to CSV (every event, plus highlights)", tot.events ? (tot.bad_records || tot.bad_chunks ? "PARTIAL" : "OK") : "EMPTY", d);
+  if (stopped) { size_t L = strlen(d); snprintf(d + L, sizeof d - L, "; NO_SPACE: stopped"); }
+  item("PARSE-EVTX", "event logs parsed to CSV (every event, plus highlights)", stopped ? "PARTIAL" : tot.events ? (tot.bad_records || tot.bad_chunks ? "PARTIAL" : "OK") : "EMPTY", d);
 }
 #pragma GCC diagnostic pop

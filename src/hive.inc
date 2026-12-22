@@ -160,6 +160,7 @@ static void hive_find(const char *dir, char (*names)[PM], int *n, int max) {
 static void parse_registry_all(void) {
   static char names[400][PM]; int n = 0; char rawdir[PM], p[PM]; snprintf(rawdir, sizeof rawdir, "%s\\raw\\files", WORK); hive_find(rawdir, names, &n, 400);
   if (!n) { item("PARSE-REG", "registry hives parsed to CSV", "NOT_FOUND", "no hive copy to parse"); return; }
+  if (no_space("PARSE-REG", "registry hives parsed to CSV (key subtrees, UserAssist, BAM, ShimCache, Amcache)", 0)) return;
   snprintf(p, sizeof p, "%s\\parsed", WORK); dir_make(p);
   snprintf(p, sizeof p, "%s\\parsed\\registry-offline.csv", WORK); FILE *fo = fopen_u(p, L"wb"); snprintf(p, sizeof p, "%s\\parsed\\userassist.csv", WORK); FILE *fu = fopen_u(p, L"wb");
   snprintf(p, sizeof p, "%s\\parsed\\bam.csv", WORK); FILE *fb = fopen_u(p, L"wb"); snprintf(p, sizeof p, "%s\\parsed\\shimcache.csv", WORK); FILE *fs = fopen_u(p, L"wb"); snprintf(p, sizeof p, "%s\\parsed\\amcache.csv", WORK); FILE *fa = fopen_u(p, L"wb");

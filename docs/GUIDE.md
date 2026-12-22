@@ -8,7 +8,7 @@ Step by step with real output. Every option and output file is in [REFERENCE.md]
 > them as suspicious: Microsoft Defender has flagged a build of `c0f-ntfs` with a generic machine-learning detection
 > (`Trojan:Win32/Bearfoos.A!ml`, a known false-positive class) and quarantined it. If a kit file is quarantined, `c0f.exe`
 > is reported as a failed kit check: the collection still runs and the report says so, but the result is less trustworthy. Before an acquisition: run from external media, ask the
-> security team to allow the kit folder (or its SHA-256 values from `SHA256SUMS`), and confirm with `c0f.exe --dry-run`.
+> security team to allow the kit folder (or its SHA-256 values from `SHA256SUMS`), and confirm with `c0f.exe --verify` (it checks the kit and writes `kit_verify_report.log`).
 > Do not turn protection off system-wide on the machine you are examining. A detection of the RAM driver or of a file with a
 > spoofed name inside the evidence is expected: the copy is reported as failed with the reason, not hidden.
 
@@ -16,26 +16,26 @@ Step by step with real output. Every option and output file is in [REFERENCE.md]
 > **IMPORTANT - STORAGE: a collection needs extra disk space.** `c0f.exe` writes the evidence to a working folder
 > *before* packing it, so the folder and the finished archive exist at the same time: plan for about **twice the
 > collected size**, plus the **RAM image (as large as the installed memory)**. A small server needs a few GB; a busy
-> system (large event logs, `$MFT`, browser profiles, databases, containers) can need tens of GB or more. Use `--out`
-> on a **separate disk** (USB disk, network share), not the disk you are examining. The start screen shows the space
+> system (large event logs, `$MFT`, browser profiles, databases, containers) can need tens of GB or more. Choose
+> a **separate disk** (USB disk, network share), not the disk you are examining. The start screen shows the space
 > needed and the free space; if space runs low the run stops cleanly and archives what it has.
 
 
-1. On your own workstation, verify the release ([VERIFY.md](VERIFY.md)). The kit also checks itself when it starts: it verifies the signature of `SHA256SUMS` and the hash of every kit file, and refuses to collect from a kit that fails (exit 4).
+1. On your own workstation, verify the release ([VERIFY.md](VERIFY.md)). The kit also checks itself when it starts: it verifies the signature of `SHA256SUMS` and the hash of every kit file, and, if the check fails, shows a warning (the kit may be compromised or tampered with: download it again from the official repository) and continues anyway with status COMPROMISED.
 2. Copy the whole `C0F-KIT` folder to external media. Do not copy only `c0f.exe`: it uses `bin\` (raw reader, 7-Zip, RAM tool), `minisign\` and `report-viewer.html` from the same folder.
 3. On the target, open an elevated (Administrator) PowerShell or command prompt and run `c0f.exe` from the kit folder.
-4. Choose the output folder with `--out` on external media with enough free space (see the storage notice above): the RAM image is as large as the installed memory, and the archive needs about the same space again.
+4. Choose the output folder (question 5) on external media with enough free space (see the storage notice above): the RAM image is as large as the installed memory, and the archive needs about the same space again.
 5. The result contains password hashes, browser data and personal data: authorized use only.
 
 ## 2. Run it
 
-    PS E:\C0F-KIT> .\c0f.exe --dry-run --out E:\case
+    PS E:\C0F-KIT> .\c0f.exe --unattended        (with dry_run=Y in c0f.conf)
 
 A dry run verifies the kit, shows the warning screen and the space estimate, and collects nothing:
 
       Corpus-0mnia Forensics
       Windows live-response evidence collector
-      C0F 0.3.1  |  kit: C:\kit4\C0F-KIT  |  arch: x86_64
+      C0F 0.3.2  |  kit: C:\kit4\C0F-KIT  |  arch: x86_64
 
     [C0F] Verifying kit integrity (signature + SHA-256 of every file) ...
     [C0F] KIT INTEGRITY: VERIFIED but NOT the official C0F release key (own build); 16 files match
@@ -47,15 +47,15 @@ A dry run verifies the kit, shows the warning screen and the space estimate, and
       Space needed  : about 10.53 GB of collected data + the same again for the archive = 21.07 GB
       Free space    : 35.58 GB   (hard floor kept free: 2.98 GB)  -> OK
       Archive       : WIN2022-LAB_10.0.2.15_15-Dec-2026_09-53-22-83027_UTC-0800.7z (7-Zip AES-256, file names encrypted)
-      Password      : the short host name
+      Password      : the real short host name
 
 (The line "NOT the official C0F release key" appears only for a kit signed with a test key; a release shows `VERIFIED`.)
 
-Run for real: the collector asks for a case ID, an incident name and a collector name (press Enter at each one for the default: a date-time stamp, `C0F for Windows on <date time>`, `anonymous`), then you type `YES`. Add `--yes` for unattended use (no questions; defaults for anything not given). Easiest way for a non-expert: double-click `C0F.cmd` in the kit folder.
+Run for real: the collector checks the kit first, then asks seven questions (memory dump, incident ID, incident name, collector name, output folder, containers if Docker is found, database forensic data if a database is found; Enter takes the default, see STEP-BY-STEP.md), then you type `YES`. For unattended use run `c0f.exe --unattended` with the answers in `c0f.conf` (copy `c0f.conf.template`). Easiest way for a non-expert: double-click `C0F.cmd` in the kit folder.
 
-    PS E:\C0F-KIT> .\c0f.exe --out E:\case
+    PS E:\C0F-KIT> .\c0f.exe
 
-The order is fixed, by how fast evidence changes: RAM image first, then live state, then files, then parsers, then analysis, then the report and the archive. Without enough free space for the RAM image use `--no-ram`; the run then needs about 2.5 GB (twice that with the archive) on a typical server.
+The order is fixed, by how fast evidence changes: RAM image first, then live state, then files, then parsers, then analysis, then the report and the archive. Without enough free space for the RAM image answer `N` to the memory dump question; the run then needs about 2.5 GB (twice that with the archive) on a typical server.
 
 ## 3. The result
 
@@ -69,11 +69,11 @@ A finished run prints one line per step and a summary:
     [C0F] REPORT-HTML  OK         HTML report (browse the collection)
      [C0F] COLLECTION FINISHED - status: COMPLETE
 
-Next to the output folder you get `<HOST>_<IP>_<date>_<time>-<5 digits>_UTC<offset>.7z` (AES-256, file names encrypted, password = the short host name unless you set `--password`), its `.sha256`, a readable `.report.txt` and the `.custody.txt`. Check the archive hash against the `.sha256` file and the custody file before you leave the system.
+Next to the output folder you get `<HOST>_<IP>_<date>_<time>-<5 digits>_UTC<offset>.7z` (AES-256, file names encrypted, password = the real short host name), its `.sha256`, a readable `.report.txt` and the `.custody.txt`. Check the archive hash against the `.sha256` file and the custody file before you leave the system.
 
 **Integrity check in the HTML report.** When you open the report and load the extracted collection folder, the page re-computes the SHA-256 of every file and compares it with `hashes.csv`. A clean run shows a green "Integrity check passed". If any file was changed, is missing, or is not listed, a red warning names it ("CHANGED since collected"), and the file can still be opened and read. The check also compares `hashes.csv` itself with the value recorded in `custody.txt`. It runs in your browser only; nothing is sent anywhere.
 
-Statuses: `OK` collected; `EMPTY` present but empty; `NOT_FOUND` not on this system (normal for IIS, SQL Server, Docker and the like on a system without them); `SKIPPED` left out on purpose (size limit, `--no-ram`); `PARTIAL`, `FAILED`, `TIMEOUT` need a look at `failures.csv`. Exit code 0 = no failed item, 1 = at least one failed item.
+Statuses: `OK` collected; `EMPTY` present but empty; `NOT_FOUND` not on this system (normal for IIS, SQL Server, Docker and the like on a system without them). Both stay listed, and the HTML report shows them as "no data found"; `SKIPPED` left out on purpose (size limit, or you answered N); `PARTIAL`, `FAILED`, `TIMEOUT` need a look at `failures.csv`. Exit code 0 = no failed item, 1 = at least one failed item.
 
 ## 4. The browsing report
 

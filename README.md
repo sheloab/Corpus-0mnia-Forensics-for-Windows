@@ -12,7 +12,7 @@ The Windows side of **C0F**, the portable live-response evidence collector (Linu
 > **IMPORTANT - STORAGE: a collection needs extra disk space.** `c0f.exe` writes the evidence to a working folder
 > *before* packing it, so the folder and the finished archive exist at the same time: plan for about **twice the
 > collected size**, plus the **RAM image (as large as the installed memory)**. A small server needs a few GB; a busy
-> system (large event logs, `$MFT`, browser profiles, databases, containers) can need tens of GB or more. Use `--out`
+> system (large event logs, `$MFT`, browser profiles, databases, containers) can need tens of GB or more. Choose
 > on a **separate disk** (USB disk, network share), not the disk you are examining. The start screen shows the space
 > needed and the free space; if space runs low the run stops cleanly and archives what it has.
 
@@ -20,7 +20,7 @@ The Windows side of **C0F**, the portable live-response evidence collector (Linu
 > them as suspicious: Microsoft Defender has flagged a build of `c0f-ntfs` with a generic machine-learning detection
 > (`Trojan:Win32/Bearfoos.A!ml`, a known false-positive class) and quarantined it. If a kit file is quarantined, `c0f.exe`
 > is reported as a failed kit check: the collection still runs and the report says so, but the result is less trustworthy. Before an acquisition: run from external media, ask the
-> security team to allow the kit folder (or its SHA-256 values from `SHA256SUMS`), and confirm with `c0f.exe --dry-run`.
+> security team to allow the kit folder (or its SHA-256 values from `SHA256SUMS`), and confirm with `c0f.exe --verify`.
 > Do not turn protection off system-wide on the machine you are examining. A detection of the RAM driver or of a file with a
 > spoofed name inside the evidence is expected: the copy is reported as failed with the reason, not hidden.
 
@@ -31,21 +31,23 @@ You do **not** name any file, folder or system: the collection list is built in.
 1. Copy the whole `C0F-KIT` folder to external media (a USB disk with free space; see the storage notice above).
 2. On the target Windows system, open the `C0F-KIT` folder and **double-click `C0F.cmd`** (it asks for Administrator rights by itself),
    or run `c0f.exe` from an elevated prompt.
-3. Answer three questions, or press **Enter** at each one to accept the default:
+3. C0F checks its own files first (a failed check shows a warning and the run continues), then asks seven questions. Press **Enter** at each one to accept the default:
 
-| Question | Allowed | Default if you press Enter |
+| # | Question | Default if you press Enter |
 |---|---|---|
-| Case ID | letters, digits, `.` `_` `-` (max 64), e.g. `2026Dec17` | date-time stamp, e.g. `20261217-101530` |
-| Incident name | free text (max 120), e.g. `Case on XYZ123. Ltd` | `C0F for Windows on 2026-12-17 10:15:30` |
-| Collector name | free text (max 64), e.g. `Anynymous007` | `anonymous` |
+| 1 | Memory dump (the screen shows the installed RAM; about the same amount of extra storage is needed) | the dump is taken; `N` skips it |
+| 2 | Incident ID (letters, digits, `.` `_` `-`, max 64) | date-time stamp, e.g. `20261217-101530` |
+| 3 | Incident name (free text, max 120) | `C0F for Windows on 2026-12-17 10:15:30` |
+| 4 | Collector name (free text, max 64) | `anonymous` |
+| 5 | Output folder | `<kit folder>\<hostname>`; `N` lets you type another path |
+| 6 | Containers: also images and volume data (asked only if Docker is found) | `N` (no answer in 2 minutes = `N`) |
+| 7 | Database forensic data (asked only if a database is found) | `N` (no answer in 2 minutes = `N`) |
 
-4. Type `YES` at the warning screen and wait. The result is **one encrypted archive** next to the kit (default password = the short host
+4. Type `YES` at the warning screen and wait. The result is **one encrypted archive** next to the kit (password = the real short host
    name), with a report, a chain-of-custody file and a SHA-256 file beside it.
 
-Unattended (no questions at all; anything not given gets its default):
-
-    c0f.exe --yes --out E:\case
-    c0f.exe --yes --case 2026Dec17 --incident "Case on XYZ123. Ltd" --collector Anynymous007 --out E:\case
+Without questions: copy `c0f.conf.template` to `c0f.conf`, write the answers, and run `c0f.exe --unattended` (or `--unattended E:\answers.conf`).
+To check the kit only: `c0f.exe --verify` (writes `kit_verify_report.log`).
 
 `c0f-ntfs` (below) is a separate **advanced** tool for an analyst who wants one specific file or the `$MFT`; it is not needed for a normal collection.
 
@@ -81,14 +83,14 @@ locked registry hives, event logs and `pagefile.sys` copy.
 One folder, one command, own trusted static programs, no dependency on the programs of the machine under examination:
 
 * catalog-driven collection in order of volatility, per-item time limit, failures and not-collected lists, chain of custody, tools-used list, disk-space estimate before the run
-* RAM image first (WinPmem, `--no-ram` to skip), then live data: processes, modules, network, services, users, registry values, installed programs
-* raw copy (through the raw NTFS reader, so locked files work) of registry hives with transaction logs, event logs, Prefetch, LNK and Jump Lists, SRUM, browser data, WebCache, Windows Search, scheduled tasks, WMI, PowerShell history, and of IIS, SQL Server, MySQL, MariaDB, PostgreSQL, MongoDB, web-application, Docker and Kubernetes files where present
-* parsers, with the raw copy kept beside them: event logs, Prefetch, offline registry (UserAssist, BAM, ShimCache, Amcache), `$MFT` listing, USN journal, browser password keys
+* RAM image first (WinPmem; question 1 skips it), then live data: processes, modules, network, services, users, registry values, installed programs
+* raw copy (through the raw NTFS reader, so locked files work) of registry hives with transaction logs, event logs (all `.evtx` files, original plus parsed CSV), Prefetch, LNK and Jump Lists, SRUM, browser data, WebCache, Windows Search, scheduled tasks, WMI, PowerShell history, and of IIS, SQL Server, MySQL, MariaDB, PostgreSQL, MongoDB, web-application, Docker and Kubernetes files where present
+* parsers, with the raw copy kept beside them: event logs (all `.evtx` files, original plus parsed CSV), Prefetch, offline registry (UserAssist, BAM, ShimCache, Amcache), `$MFT` listing, USN journal, browser password keys
 * analysis: anti-forensics indicators and installed-versus-portable program analysis (leads for the analyst, not proof)
 * a per-run HTML report (`C0F Windows <HOST>-yyyymmdd hh-mm-ss.html`) inside the archive for browsing the collected files like a file explorer, including browser history, downloads and saved passwords (decryption is best-effort)
 * result: one AES-256 encrypted 7-Zip archive with encrypted file names, named and protected exactly like the Linux kit:
-  `<HOST>_<IP>_<DD-Mon-YYYY>_<HH-MM-SS>-<5 digits>_UTC<offset>.7z`, default password = the short host name
-  (`--password` or `--password-prompt` to choose one), with `.report.txt`, `.custody.txt` and `.sha256` beside it
+  `<HOST>_<IP>_<DD-Mon-YYYY>_<HH-MM-SS>-<5 digits>_UTC<offset>.7z`, password = the real short host name,
+  with `.report.txt`, `.custody.txt` and `.sha256` beside it
 * the kit verifies its own signed file list at start (same official key as the Linux kit)
 
 Not done yet: parsing of LNK and Jump Lists, SRUM and WebCache (they are copied raw), a per-process memory dump.

@@ -2,8 +2,8 @@
 setlocal
 rem Corpus-0mnia Forensics (C0F) - one-step start.
 rem Double-click this file (or run it from a prompt). It asks for Administrator rights by itself (if they are refused it still runs, with less data), then asks three
-rem questions (case ID, incident name, collector name): press Enter at each one to accept the default.
-rem The result is one encrypted archive in a folder next to this kit (use C0F.cmd --out E:\case for another disk).
+rem questions (memory dump, incident ID, incident name, collector name, output folder ...): press Enter at each one to accept the default.
+rem The result is one encrypted archive in a folder next to this kit. For a run without questions: C0F.cmd --unattended (answers in c0f.conf).
 net session >nul 2>&1
 if errorlevel 1 (
   if "%~1"=="" (
