@@ -25,7 +25,7 @@
 #include "hash.h"
 #include "copy.h"
 
-#define C0F_NTFS_VERSION "0.2.3"
+#define C0F_NTFS_VERSION "0.2.4"
 #define CHUNK (1u << 20)
 #define PATHMAX 32768
 

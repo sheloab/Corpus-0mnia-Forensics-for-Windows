@@ -303,7 +303,7 @@ static void plain_copy(char d, const char *listfile, const char *od, const char 
     if (strlen(t) >= PM || strlen(s) >= PM) continue;
     for (char *q = t + strlen(od) + 1; (q = strchr(q, '\\')) != NULL; q++) { *q = 0; wchar_t wd[PM]; u2wp(t, wd, PM); CreateDirectoryW(wd, NULL); *q = '\\'; }
     u2wp(s, ws, PM); u2wp(t, wt, PM); BOOL ok = CopyFileW(ws, wt, FALSE); DWORD e = ok ? 0 : GetLastError(); if (ok) file_hash(t, sha, md5, &sz);
-    char u[48]; utc_now(u, sizeof u); fprintf(o, "%s,%c:,", u, d); csvq(o, line); fprintf(o, ",,"); csvq(o, t); fprintf(o, ",%s,%llu,0,%s,%s,", ok ? "OK" : "FAIL", (unsigned long long)sz, sha, md5); if (!ok) fprintf(o, "copy error %lu (volume is not NTFS)", (unsigned long)e); fputc('\n', o); }
+    char u[48]; utc_now(u, sizeof u); fprintf(o, "%s,%c:,", u, d); csvq(o, line); fprintf(o, ",,"); csvq(o, t); fprintf(o, ",%s,%llu,0,%s,%s,", ok ? "OK" : "FAIL", (unsigned long long)sz, sha, md5); if (!ok) fprintf(o, "copy error %lu (volume is not NTFS)", (unsigned long)e); fputc('\n', o); fflush(o); if (STOP) break; }
   fclose(f); fclose(o); }
 /* build every list; sizes feed the space estimate */
 /* a folder with the version in its name ("MariaDB 11.8"): one path component of the catalog entry may hold a '*' */
@@ -335,7 +335,7 @@ static void cat_build(void) {
     lst *l = &c->l; char p[PM];
     switch (e->kind) {
       case K_FILE: snprintf(p, sizeof p, "%s%s", DRV, e->rel); cat_one_file(l, e->id, p); break;
-      case K_BLIND: fprintf(l->f, "%s\n", e->rel); if (ALLF) fprintf(ALLF, "%s\n", e->rel); l->n++; break;
+      case K_BLIND: fprintf(l->f, "%s\n", e->rel); if (ALLF) { fprintf(ALLF, "%s\n", e->rel); VOLN[toupper((unsigned char)DRV[0]) - 'A']++; } l->n++; break;
       case K_DIR: snprintf(p, sizeof p, "%s%s", DRV, e->rel); if (strchr(e->rel, '*')) cat_scan_wild(l, e->id, p, e->pat, 0); else cat_scan_dir(l, e->id, p, e->pat, 0); break;
       case K_DIRR: snprintf(p, sizeof p, "%s%s", DRV, e->rel); if (strchr(e->rel, '*')) cat_scan_wild(l, e->id, p, e->pat, 1); else cat_scan_dir(l, e->id, p, e->pat, 1); break;
       case K_HIVE: snprintf(p, sizeof p, "%s%s", DRV, e->rel); cat_hive(l, e->id, p); break;
@@ -359,7 +359,7 @@ static void cat_build(void) {
 }
 
 /* ---- split the c0f-ntfs log back into categories */
-typedef struct { char *key; char st; } lrow;
+typedef struct { char *key; char st; uint64_t sz; } lrow;
 static int lrow_cmp(const void *a, const void *b) { return strcmp(((const lrow *)a)->key, ((const lrow *)b)->key); }
 static void lowerc(char *s) { for (; *s; s++) if (*s >= 'A' && *s <= 'Z') *s = (char)(*s + 32); }
 /* field n (0-based) of a csv line into out (unquoted); returns 0 when missing */
@@ -381,16 +381,17 @@ static void log_load(const char *logcsv) {
     if (!strcmp(st, "TOOL")) { continue; }
     csv_field(line, 3, stream, sizeof stream); snprintf(key, sizeof key, "%.2s%s%s%s", toupper((unsigned char)vol[0]) == toupper((unsigned char)DRV[0]) ? "" : vol, path, stream[0] ? "|" : "", stream); lowerc(key);
     if (NLR == cap) { cap = cap ? cap * 2 : 4096; lrow *n = (lrow *)realloc(LR, (size_t)cap * sizeof *n); if (!n) break; LR = n; }
-    LR[NLR].key = _strdup(key); LR[NLR].st = !strcmp(st, "OK") ? 'o' : !strcmp(st, "NOT_FOUND") ? 'n' : 'f'; NLR++;
+    LR[NLR].key = _strdup(key); { char bz[32] = ""; csv_field(line, 6, bz, sizeof bz); LR[NLR].sz = _strtoui64(bz, NULL, 10); }
+    LR[NLR].st = !strcmp(st, "OK") ? 'o' : !strcmp(st, "NOT_FOUND") ? 'n' : 'f'; NLR++;
   }
   fclose(f); free(line); qsort(LR, (size_t)NLR, sizeof *LR, lrow_cmp);
 }
 static void log_free(void) { for (int i = 0; i < NLR; i++) free(LR[i].key); free(LR); LR = NULL; NLR = 0; }
 static void cat_result(cstate *c, int ran, int timed_out, DWORD rc) {   /* timed_out: 1 = time limit, 2 = stopped at the free space floor */
   char det[300]; if (c->l.n == 0) { snprintf(det, sizeof det, "no matching file on this system%s", c->l.skip ? " (large files skipped)" : ""); item(c->id, c->what, c->l.skip ? "SKIPPED" : "NOT_FOUND", det); return; }
-  int ok = 0, nf = 0, bad = 0, miss = 0; FILE *f = fopen_u(c->file, L"rb"); char line[PM + 8];
+  int ok = 0, nf = 0, bad = 0, miss = 0; ITEM_BYTES = 0; FILE *f = fopen_u(c->file, L"rb"); char line[PM + 8];
   while (f && fgets(line, sizeof line, f)) { size_t n = strlen(line); while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0; if (!n) continue; lowerc(line);
-    lrow k; k.key = line; lrow *r = (lrow *)bsearch(&k, LR, (size_t)NLR, sizeof *LR, lrow_cmp); if (!r) miss++; else if (r->st == 'o') ok++; else if (r->st == 'n') nf++; else bad++; }
+    lrow k; k.key = line; lrow *r = (lrow *)bsearch(&k, LR, (size_t)NLR, sizeof *LR, lrow_cmp); if (!r) miss++; else if (r->st == 'o') { ok++; ITEM_BYTES += r->sz; } else if (r->st == 'n') nf++; else bad++; }
   if (f) fclose(f);
   snprintf(det, sizeof det, "listed %d, copied %d, not found %d, failed %d%s%s%s", c->l.n, ok, nf, bad, miss ? ", not processed" : "", "", c->l.skip ? " (some large files skipped, see failures.csv)" : "");
   if (miss) { char m[24]; snprintf(m, sizeof m, "%d", miss); size_t L = strlen(det); snprintf(det + L, sizeof det - L, " [%s]", m); }
@@ -401,19 +402,28 @@ static void cat_result(cstate *c, int ran, int timed_out, DWORD rc) {   /* timed
   else if (ok) item(c->id, c->what, "OK", det); else item(c->id, c->what, "NOT_FOUND", det);
   (void)rc;
 }
+/* every file that could not be copied goes to errors.csv with the likely cause and the fix */
+static void raw_errors(const char *lg) {
+  FILE *f = fopen_u(lg, L"rb"); char *line = (char *)malloc(16384); if (!f || !line) { if (f) fclose(f); free(line); return; }
+  while (fgets(line, 16384, f)) { if (!strstr(line, ",FAIL,")) { if (OPT_DEBUG) { size_t l = strlen(line); while (l && (unsigned char)line[l - 1] < ' ') line[--l] = 0; dbg("file %.2000s", line); } continue; }
+    char vol[16], path[PM], er[600], full[PM + 20]; if (!csv_field(line, 1, vol, sizeof vol) || !csv_field(line, 2, path, sizeof path)) continue;
+    er[0] = 0; csv_field(line, 10, er, sizeof er); snprintf(full, sizeof full, "%s%s", vol, path); err_row("RAW-FILES", full, er); logf_("COPY FAILED %s: %s", full, er); }
+  fclose(f); free(line);
+}
 /* one c0f-ntfs call for everything */
 static void cat_collect(void) {
   int total = 0; for (int i = 0; i < NCS; i++) total += CS[i].l.n;
   if (total && space_low(0)) { for (int i = 0; i < NCS; i++) if (CS[i].l.n) item(CS[i].id, CS[i].what, "SKIPPED", "NO_SPACE: not enough free space on the output drive (floor reached)"); else cat_result(&CS[i], 1, 0, 0); return; }
   if (total == 0) { for (int i = 0; i < NCS; i++) cat_result(&CS[i], 1, 0, 0); return; }
   char od[PM], lg[PM], oc[PM], cmd[4 * PM]; snprintf(od, sizeof od, "%s\\raw\\files", WORK); dir_make(od); snprintf(lg, sizeof lg, "%s\\raw\\files.log.csv", WORK); snprintf(oc, sizeof oc, "%s\\raw\\files.console.txt", WORK);
-DWORD rc = 1; say("Copying %d raw files from the volume (one pass) ...", total); int r = 0;
-  for (int k = 0; k < 27 && r != 2; k++) { int d = k == 0 ? toupper((unsigned char)DRV[0]) - 'A' : k - 1; if (k && d == toupper((unsigned char)DRV[0]) - 'A') continue; if (!VOLN[d]) continue;   /* the system volume first */
+  DWORD rc = 1; say("Copying %d raw files from the volume (one pass) ...", total); int r = 0, uniq = 0; for (int i = 0; i < 26; i++) uniq += VOLN[i]; watch_list(lg, uniq);   /* a file wanted by two items is copied once */
+  for (int k = 0; k < 27 && r != 2 && !STOP; k++) { int d = k == 0 ? toupper((unsigned char)DRV[0]) - 'A' : k - 1; if (k && d == toupper((unsigned char)DRV[0]) - 'A') continue; if (!VOLN[d]) continue;   /* the system volume first */
     char vf[PM], dv[4] = { (char)('A' + d), ':', 0, 0 }; vol_file((char)('A' + d), vf, sizeof vf); wchar_t rt[8], fs[64] = L""; _snwprintf(rt, 8, L"%c:\\", 'A' + d); GetVolumeInformationW(rt, NULL, 0, NULL, NULL, NULL, fs, 64);
     if (k) say("Copying %d files from volume %s ...", VOLN[d], dv);
     if (_wcsicmp(fs, L"NTFS")) { plain_copy((char)('A' + d), vf, od, lg); continue; }
     snprintf(cmd, sizeof cmd, "\"%s\" list %s \"%s\" \"%s\" \"%s\"", HELPER, dv, vf, od, lg); rc = 1; RUN_GUARD = 1; int r1 = run(cmd, oc, NULL, 4 * 3600, &rc); RUN_GUARD = 0; if (r1 > r || r1 < 0) r = r1; }
-  log_load(lg); for (int i = 0; i < NCS; i++) cat_result(&CS[i], r >= 0, r > 0 ? r : 0, rc); log_free();
+  lock_out(); list_tail(); unlock_out(); { char bz[32]; human(LIST_BYTES, bz, sizeof bz); say("Raw copy: %d of %d files handled, %s, %d failed", LIST_DONE, uniq, bz, LIST_BAD); }
+  raw_errors(lg); log_load(lg); IN_RAW = 1; for (int i = 0; i < NCS; i++) cat_result(&CS[i], r >= 0, r > 0 ? r : STOP ? 1 : 0, rc); IN_RAW = 0; log_free();
 }
 
 /* ---- catalog.tsv: what this build collects, as data */
@@ -422,7 +432,7 @@ static void write_catalog(void) {
   fprintf(f, "id\tdomain\tmethod\tsource\tdescription\n"); const char *kn[] = { "file", "ntfs-metadata", "folder", "folder-recursive", "registry-hive+logs", "per-user-file", "per-user-folder", "per-user-folder-recursive", "per-user-hive+logs", "per-user-browser-profiles", "sql-server-logs" , "postgresql-data-folders"};
   const char *cur = NULL, *what = ""; for (int i = 0; i < NCAT; i++) { const cat_t *e = &CAT[i]; if (!cur || strcmp(cur, e->id)) { cur = e->id; what = e->what ? e->what : ""; }
     fprintf(f, "%s\t%s\t%s\t%s%s\t%s\n", e->id, e->domain, kn[e->kind], e->rel, e->names ? " [files in each profile]" : "", what); }
-  static const char *live[][3] = { { "LIVE-SYS", "W01", "system facts (OS, host, time, memory)" }, { "LIVE-PROC", "W03", "processes with image hash, loaded modules" }, { "LIVE-NET", "W04", "connections, adapters, ARP, routes, DNS cache, shares, sessions" },
+  static const char *live[][3] = { { "LIVE-SYS", "W01", "system facts (OS, host, time, memory)" }, { "LIVE-SMB", "W04", "SMB versions and settings, sessions, open files, share and folder permissions" }, { "LIVE-EVT", "W08", "newest events (last hour) of the main logs, exported live: Windows writes them to the disk with a delay" }, { "LIVE-AUDIT", "W08", "audit policy: which events Windows records" }, { "LIVE-PROC", "W03", "processes with image hash, loaded modules" }, { "LIVE-NET", "W04", "connections, adapters, ARP, routes, DNS cache, shares, sessions" },
     { "LIVE-SVC", "W23", "services and drivers with start type" }, { "LIVE-DRV", "W01", "drives and file systems" }, { "LIVE-ACC", "W05", "local users, groups, group members" }, { "LIVE-REG", "W06/W07", "autostart and security-relevant registry values (HKLM both views, loaded user hives)" },
     { "LIVE-PROG", "W27", "installed programs from the Uninstall keys" }, { "LIVE-ENV", "W01", "environment of the collector (administrator)" }, { "PARSE-EVTX", "W08", "every event of every copied .evtx as CSV, plus events-highlights.csv" }, { "MEM-RAM", "W03", "RAM image of the physical memory (WinPmem; kernel driver loaded briefly)" }, { "PARSE-ANTIFOR", "W08", "anti-forensics indicators" }, { "PARSE-PROGS", "W10", "executed-program analysis (installed versus portable)" }, { "REPORT-HTML", "W01", "HTML report to browse the collection (written into the archive)" }, { "PARSE-BKEYS", "W11", "Chromium saved-password keys exported with Windows DPAPI (report decrypts passwords with them)" }, { "PARSE-REG", "W07/W10", "registry hives as CSV: key subtrees with last-write times, UserAssist, BAM, ShimCache, Amcache" }, { "PARSE-PF", "W10", "Prefetch files as CSV (run count, last 8 run times, volumes, files loaded)" }, { "RAW-MFT", "W09/W21", "$MFT copy, mft.csv, bodyfile" }, { "RAW-USN", "W09", "USN change journal" } };
   for (size_t i = 0; i < sizeof live / sizeof live[0]; i++) fprintf(f, "%s\t%s\tlive-api\t-\t%s\n", live[i][0], live[i][1], live[i][2]);

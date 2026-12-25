@@ -78,10 +78,24 @@ int mft_parse_full(const mft_index *ix, rec_read_fn rd, void *ctx, uint32_t rec_
   if (e->is_ext) return 1;
   for (x = ix->first_ext ? ix->first_ext[rec] : 0; x && guard < 4096; x = ix->next_ext[x], guard++) {
     if (!ext_ok(ix, rec, x)) continue;
-    if (rd(ctx, x, buf) != 0) continue;
+    if (ix->ext_slot && ix->ext_slot[x] && ix->ext_rs == rec_size) memcpy(buf, ix->ext_data + (size_t)(ix->ext_slot[x] - 1) * rec_size, rec_size);
+    else if (rd(ctx, x, buf) != 0) continue;
     ntfs_parse_entry_ext(&fake, buf, e);
   }
   return 0;
+}
+
+/* keep an extension record in memory; when memory is short or the limit is reached the record is simply read again later */
+#define EXT_MAX_BYTES (sizeof(void *) == 8 ? (size_t)512 << 20 : (size_t)64 << 20)
+static void ext_keep(mft_index *ix, uint64_t r, const uint8_t *buf) {
+  if (!ix->ext_slot) return;
+  if (ix->ext_n == ix->ext_cap) {
+    size_t c = ix->ext_cap ? ix->ext_cap * 2 : 1024; uint8_t *p;
+    if (c * ix->ext_rs > EXT_MAX_BYTES) return;
+    p = (uint8_t *)realloc(ix->ext_data, c * ix->ext_rs); if (!p) return;
+    ix->ext_data = p; ix->ext_cap = c;
+  }
+  memcpy(ix->ext_data + ix->ext_n * ix->ext_rs, buf, ix->ext_rs); ix->ext_slot[r] = (uint32_t)++ix->ext_n;
 }
 
 int mft_index_build(mft_index *ix, rec_read_fn rd, void *ctx, uint64_t nrec, uint32_t rec_size, const uint16_t *upcase,
@@ -104,6 +118,7 @@ int mft_index_build(mft_index *ix, rec_read_fn rd, void *ctx, uint64_t nrec, uin
   ix->first_ext = (uint32_t *)calloc(cnt, sizeof *ix->first_ext);
   ix->next_ext = (uint32_t *)calloc(cnt, sizeof *ix->next_ext);
   ix->ext_bseq = (uint16_t *)calloc(cnt, sizeof *ix->ext_bseq);
+  ix->ext_slot = (uint32_t *)calloc(cnt, sizeof *ix->ext_slot); ix->ext_rs = rec_size;   /* optional: NULL only makes it slower */
   if (!buf || !e || !u || !ix->parent || !ix->pseq || !ix->seq || !ix->flags || !ix->name_off || !ix->first_ext ||
       !ix->next_ext || !ix->ext_bseq || pool_add(ix, "", &ix->name_off[0])) {
     free(buf); free(e); free(u); mft_index_free(ix); seterr(err, errlen, "out of memory for MFT index"); return -1;
@@ -120,7 +135,7 @@ int mft_index_build(mft_index *ix, rec_read_fn rd, void *ctx, uint64_t nrec, uin
       uint64_t b = e->base_ref;
       if (b < nrec && b != r && r > 0) {
         ix->ext_bseq[r] = (uint16_t)(((uint64_t)buf[0x26] | (uint64_t)buf[0x27] << 8));
-        ix->next_ext[r] = ix->first_ext[b]; ix->first_ext[b] = (uint32_t)r;
+        ix->next_ext[r] = ix->first_ext[b]; ix->first_ext[b] = (uint32_t)r; ext_keep(ix, r, buf);
         if (e->in_use) ix->flags[r] |= 8;
       }
       continue;
@@ -167,7 +182,7 @@ oom:
 void mft_index_free(mft_index *ix) {
   free(ix->parent); free(ix->pseq); free(ix->seq); free(ix->flags); free(ix->name_off); free(ix->pool); free(ix->hk);
   free(ix->lk_rec); free(ix->lk_parent); free(ix->lk_name);
-  free(ix->first_ext); free(ix->next_ext); free(ix->ext_bseq);
+  free(ix->first_ext); free(ix->next_ext); free(ix->ext_bseq); free(ix->ext_slot); free(ix->ext_data);
   memset(ix, 0, sizeof *ix);
 }
 

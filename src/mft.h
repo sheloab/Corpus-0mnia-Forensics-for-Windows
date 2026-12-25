@@ -26,6 +26,8 @@ typedef struct {
   /* extension records: first_ext[base] -> rec, next_ext[rec] -> rec (0 = none) */
   uint32_t *first_ext, *next_ext;
   uint16_t *ext_bseq;    /* base sequence stored in the extension record */
+  /* the extension records themselves, kept from the first pass (ext_slot: 1-based position in ext_data): no jumps back into the $MFT */
+  uint32_t *ext_slot; uint8_t *ext_data; size_t ext_n, ext_cap; uint32_t ext_rs;
   uint64_t ext_linked;
   uint64_t io_errors;        /* records that could not be read (I/O error or unmapped part of $MFT) */
   uint64_t corrupt_records;  /* FILE records whose update sequence check failed */

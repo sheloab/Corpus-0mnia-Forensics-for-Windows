@@ -52,7 +52,7 @@ static void parse_prefetch_all(void) {
   if (!n) { item("PARSE-PF", "Prefetch parsed to CSV", "NOT_FOUND", "no .pf copy to parse"); return; }
   snprintf(od, sizeof od, "%s\\parsed", WORK); dir_make(od); snprintf(p, sizeof p, "%s\\parsed\\prefetch.csv", WORK); FILE *o = fopen_u(p, L"wb"); if (!o) { item("PARSE-PF", "Prefetch parsed to CSV", "FAILED", "cannot write"); return; }
   fprintf(o, "file,exe_name,prefetch_hash,version,run_count,compressed,last_run_1,last_run_2,last_run_3,last_run_4,last_run_5,last_run_6,last_run_7,last_run_8,volumes,files_loaded_count,files_loaded\n"); int ok = 0, bad = 0;
-  for (int i = 0; i < n; i++) { const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i]; if (pf_one(names[i], bn, o)) ok++; else bad++; }
+  for (int i = 0; i < n && !STOP; i++) { const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i]; if (pf_one(names[i], bn, o)) ok++; else bad++; }
   fclose(o); char d[160]; snprintf(d, sizeof d, "parsed\\prefetch.csv, %d files parsed, %d not readable (unknown version or damaged)", ok, bad);
   item("PARSE-PF", "Prefetch files parsed to CSV (run counts, last 8 run times, volumes, files loaded)", ok ? (bad ? "PARTIAL" : "OK") : "FAILED", d);
 }

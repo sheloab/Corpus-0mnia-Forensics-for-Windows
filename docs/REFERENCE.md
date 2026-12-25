@@ -27,7 +27,7 @@ Free space floor: 5 % of the output volume, at least 1 GB. Below it large items 
 1. Kit check: `SHA256SUMS` signature and the hash of every kit file. A kit that fails is reported (warning, log, report) and the run continues; verify such a kit on your workstation.
 2. The questions are asked (memory dump, incident ID, incident name, collector name, output folder, containers if Docker is found, database forensic data if a database is found; Enter = default; none with `--unattended`), then the warning screen with the space estimate; `YES` to continue (or `--unattended`). The values are written to the report, the chain-of-custody file and the HTML report.
 3. RAM image (`MEM-RAM`), first, because memory changes fastest.
-4. Live state (`LIVE-*`): processes, modules, network, services, drives, accounts, registry values, installed programs, environment.
+4. Live state (`LIVE-*`): processes, network, audit policy (`LIVE-AUDIT`), SMB versions, settings, sessions, open files, share and folder permissions (`LIVE-SMB`), the events of the last hour (`LIVE-EVT`; Windows writes new events to the disk with a delay), modules, services, drives, accounts, registry values, installed programs, environment.
 5. Catalog files (`RAW-*`): one raw NTFS pass that copies the files below, locked files included.
 6. Parsers: event logs, Prefetch, offline registry hives, browser password keys, `$MFT` listing, USN journal.
 7. Analysis: anti-forensics indicators, executed-program analysis.

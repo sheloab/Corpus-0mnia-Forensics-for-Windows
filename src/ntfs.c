@@ -111,11 +111,14 @@ static int cmp_run(const void *x, const void *y) {
   return a->vcn < b->vcn ? -1 : a->vcn > b->vcn;
 }
 
-/* MFT bytes [off, off+len) through a 1 MiB block cache (sequential passes over the MFT read big blocks) */
+/* MFT bytes [off, off+len) through a 1 MiB block cache. A big block is read only when a sequential pass enters it (its first byte is asked for).
+ * Any other miss is a single jump (extension record, one file's record): just that record is read and the block of the pass stays cached.
+ * Before 0.2.4 every jump read 1 MiB and threw the block away: many hours on a large volume with many extension records. */
 static int mft_bytes(ntfs_vol *v, uint64_t off, uint8_t *buf, size_t len) {
   if (v->rcache && v->rc_len && off >= v->rc_off && off + len <= v->rc_off + v->rc_len) {
     memcpy(buf, v->rcache + (off - v->rc_off), len); return 0;
   }
+  if (off % RCACHE_SIZE) return read_runs(v, &v->mft_runs, off, buf, len);
   if (!v->rcache) v->rcache = (uint8_t *)malloc(RCACHE_SIZE);
   if (v->rcache && v->mft_size) {
     uint64_t base = off - off % RCACHE_SIZE, blen = v->mft_size - (base < v->mft_size ? base : v->mft_size);

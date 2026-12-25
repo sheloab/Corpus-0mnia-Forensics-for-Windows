@@ -1,102 +1,138 @@
 # C0F for Windows - step by step
 
 **One command collects everything.** You do not choose files, folders or systems: the collection list is built in.
-On the target, open the `C0F-KIT` folder and **double-click `C0F.cmd`** (or run `c0f.exe` from an Administrator prompt).
+Follow the steps in order. Every step says **what to do** and **what you should see**. If you see something else, go to [If something goes wrong](#if-something-goes-wrong).
 
-Answer three questions (or press **Enter** at each one for the default), type `YES`, wait, and take the encrypted archive.
-Full detail with real output: [GUIDE.md](GUIDE.md); every option: [REFERENCE.md](REFERENCE.md).
-
-> `c0f-ntfs` is a different, advanced tool (copy one specific file or the `$MFT`). You do **not** need it for a normal collection.
+Short version: double-click `C0F.cmd` -> answer the questions (Enter = default) -> type `YES` -> wait -> take the `.7z` archive.
+Full detail: [GUIDE.md](GUIDE.md); every item: [REFERENCE.md](REFERENCE.md). (`c0f-ntfs` is a separate, advanced tool. You do not need it here.)
 
 ---
 
-## Before you start (2 minutes)
+## Before you start
 
-* You need **Administrator** rights on the Windows system you want to examine, and approval from the system owner or incident lead.
-* Tested on Windows Server 2022, Windows 11 and Windows Server 2012 R2. Other Windows versions are not tested yet.
-* Plan **disk space**: the working folder and the finished archive exist at the same time (about twice the collected size), plus the
-  **RAM image (as large as the installed memory)**. Use an **external disk or a network share** for the output, not the disk you examine.
-  The start screen shows the estimate and the free space. Low space is only a warning: C0F carries on, writes what fits, and lists the items it could not write.
-* **Antivirus / EDR:** the RAM tool loads a kernel driver and the raw NTFS reader opens the volume directly, so security products can
-  react (Microsoft Defender flagged one earlier test build with a generic machine-learning detection). Ask the security team to allow the
-  kit folder first, and run from external media. Do not switch protection off system-wide. If a kit file is removed, `c0f.exe` reports a failed kit
-  check, still collects, and the report says so.
+| Step | Do this | You should see |
+|---|---|---|
+| 0.1 | Get approval from the system owner or the incident lead | a written OK |
+| 0.2 | Have an **Administrator** account for the target | - |
+| 0.3 | Prepare an **external disk** or a network share for the result: about 2 x the collected data, plus the size of the RAM when you take the memory dump | C0F shows the exact estimate before it starts |
+| 0.4 | Ask the security team to **allow the kit folder** in the antivirus / EDR. The RAM tool loads a signed driver and the disk reader opens the raw volume; both can be flagged | no kit file is removed. Never switch protection off for the whole system |
+
+Tested on Windows Server 2022, Windows 11 and Windows Server 2012 R2. Other versions are not tested yet.
 
 ## Step 1 - download and verify (on your own workstation, not on the target)
 
-Download from the release page: `C0F-WIN-<version>.zip`, `RELEASE-SHA256SUMS.txt`, `RELEASE-SHA256SUMS.txt.minisig`, `c0f-minisign.pub`, and the
-`minisign` folder (the official minisign program for Windows).
+| Step | Do this | You should see |
+|---|---|---|
+| 1.1 | Download `C0F-WIN-<version>.zip`, `RELEASE-SHA256SUMS.txt`, `RELEASE-SHA256SUMS.txt.minisig` and `c0f-minisign.pub` from the release page, into one folder | 4 files |
+| 1.2 | Unzip `C0F-WIN-<version>.zip` there. Open a command prompt in the folder | the folders `C0F-KIT` and `minisign` |
+| 1.3 | Run the first command below (signature) | `Signature and comment signature verified` |
+| 1.4 | Run the second command below (hash) | the same value as in `RELEASE-SHA256SUMS.txt` |
 
     minisign\x86_64\minisign.exe -Vm RELEASE-SHA256SUMS.txt -P RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p
-    certutil -hashfile C0F-WIN-<version>.zip SHA256       (compare with the line in RELEASE-SHA256SUMS.txt)
+    certutil -hashfile C0F-WIN-<version>.zip SHA256
 
-The signature must verify and the hashes must be the same. Compare the key with the one published in the project README. More: [VERIFY.md](VERIFY.md).
+Compare the key with the one in the project README too. More: [VERIFY.md](VERIFY.md).
 
-## Step 2 - unpack and copy the kit to external media
+## Step 2 - copy the kit to the external disk
 
-Unzip `C0F-WIN-<version>.zip` and copy the **whole `C0F-KIT` folder** to a USB disk with enough free space. Do not copy only `c0f.exe`:
-it uses `bin\` (raw NTFS reader, 7-Zip, RAM tool), `minisign\` and `report-viewer.html` from the same folder.
+| Step | Do this | You should see |
+|---|---|---|
+| 2.1 | Copy the **whole `C0F-KIT` folder** to the external disk. Not only `c0f.exe`: it needs the other folders | `E:\C0F-KIT` with `c0f.exe`, `C0F.cmd`, `bin`, `docs`, `minisign` |
+| 2.2 | Remove the disk safely and connect it to the target | the disk letter on the target, e.g. `E:` |
 
-Note for Windows 7, 8.1 and Server 2012 R2: the official `minisign.exe` needs the Universal C Runtime update (KB2999226). Without it `minisign.exe` cannot start, and C0F says "signature NOT checked" and continues (the file hashes are still checked). Install the update, or check the signature on your workstation.
+Windows 7, 8.1 and Server 2012 R2: `minisign.exe` needs update KB2999226. Without it C0F says `signature NOT checked` and goes on (the hashes are still checked).
 
-## Step 3 - start it on the target
+## Step 3 - start C0F on the target
 
-Open the `C0F-KIT` folder on the target system and **double-click `C0F.cmd`**. It asks for Administrator rights by itself (answer *Yes*).
-Or open an Administrator command prompt or PowerShell, go to the folder and run:
+| Step | Do this | You should see |
+|---|---|---|
+| 3.1 | Open `C0F-KIT` and **double-click `C0F.cmd`** | the Windows question for Administrator rights |
+| 3.2 | Click **Yes** | a console window with the C0F banner |
+| 3.3 | Look at the kit check | `KIT INTEGRITY: VERIFIED` |
+| - | Instead of 3.1: open an Administrator prompt, go to the folder and run `.\c0f.exe` | the same |
 
-    .\c0f.exe
+If the kit check fails, C0F warns and **collects anyway** (evidence first); the report says the kit was not trusted. Get a fresh kit when you can.
+Only check the kit, collect nothing: `.\c0f.exe --verify` (writes `kit_verify_report.log` in the kit folder).
 
-There are no options to learn: you start C0F and answer questions. First it checks its own files (signature and SHA-256 of every kit file). `KIT INTEGRITY: VERIFIED` is what you want. A test build shows
-"VERIFIED but NOT the official C0F release key". If the check fails, C0F shows a warning: the integrity of the tools may be compromised, changed or tampered with, which can affect the integrity of the collected data. Download the kit again from the official repository. C0F then continues anyway (status COMPROMISED).
+## Step 4 - answer the questions
 
-To check the kit and nothing else: `.\c0f.exe --verify` (or `--self-test`). It writes `kit_verify_report.log` (host, IP, date, time, result) in the kit folder and stops.
+Press Enter after each answer. **Enter alone always takes the default.** The order and the wording are the same on Linux and Windows.
+**Ctrl+C** at any question leaves C0F; nothing is collected.
 
-## Step 4 - answer the questions (Enter after each answer; Enter alone = the default)
+| Step | Do this | You should see |
+|---|---|---|
+| 4.1 | **Memory dump?** Press **Enter** to take it, or type `N` and Enter to skip it (choose `N` when the output disk is smaller than the RAM) | the installed RAM and the extra space it needs, then question 2 |
+| 4.2 | **Incident ID:** type your ticket number, e.g. `2026Dec17`, and Enter. Letters, digits, `.` `_` `-` only. Enter alone = date and time | question 3 (a wrong character is refused and asked again) |
+| 4.3 | **Incident name:** type a short name, e.g. `Case on XYZ123. Ltd`, and Enter. Enter alone = `C0F for Windows on <date time>` | question 4 |
+| 4.4 | **Collector name:** type your name and Enter. Enter alone = `anonymous` | question 5 with the default folder |
+| 4.5 | **Output folder:** press **Enter** to keep the default (kit folder + host name). To choose another one: type `N`, type the path, e.g. `E:\case1`, then `Y` | the next question, or the warning screen |
+| 4.6 | **Containers?** (asked only when Docker is found) Enter or `N` = configuration only; `Y` = also images, filesystems and volumes (big, slow) | no answer in 2 minutes counts as `N` |
+| 4.7 | **Database forensic data?** (asked only when a database is found) Enter or `N` = configuration and logs only; `Y` = also transaction logs, data files, and live sessions with a login you type. No table contents are read; the login is never written to disk | no answer in 2 minutes counts as `N` |
 
-| # | Question | What to type | If you press Enter |
-|---|---|---|---|
-| 1 | Memory dump | **Enter = take the dump**, `N` = skip. C0F first shows the installed RAM and says the dump needs about the same amount of EXTRA free storage | the memory dump is taken |
-| 2 | Incident ID | letters, digits, `.` `_` `-` (max 64), e.g. `2026Dec17` | date-time stamp, e.g. `20261217-101530` |
-| 3 | Incident name | free text (max 120), e.g. `Case on XYZ123. Ltd` | `C0F for Windows on 2026-12-17 10:15:30` |
-| 4 | Collector name | your name or alias (max 64) | `anonymous` |
-| 5 | Output folder | the default (`<kit folder>\<hostname>`) is shown: `Y` or Enter keeps it; `N` lets you type another path, then confirm with `Y` (`N` asks for the path again) | the default folder |
-| 6 | Containers (only asked when Docker is found) | `Y` also collects container images, filesystems and volume data (big and slow). All container configuration is always collected | `N`; no answer in 2 minutes = `N` |
-| 7 | Database forensic data (only asked when a database is found) | `Y` also collects transaction logs, tempdb, audit files, main data files, backups and, with a login you type per database, live sessions and users. No table contents; the login stays in memory | `N`; no answer in 2 minutes = `N` |
+## Step 5 - confirm the start
 
-Then read the **warning screen** (output folder, space needed and free, archive name, password) and type `YES`. Anything else aborts and nothing is collected.
-The question order and wording are the same on Linux and Windows (a question about something this system does not have is not asked).
+| Step | Do this | You should see |
+|---|---|---|
+| 5.1 | Read the **warning screen**: output folder, space needed, free space, password | `OK` behind the free space. A space warning does not stop C0F, but choose a bigger disk if you can |
+| 5.2 | Type `YES` and Enter (capital or small letters) | `Collection started ...` |
+| - | To leave instead: type `NO` or `X`, or press Ctrl+C | `nothing collected` |
+| - | Any other answer, or Enter alone | `Please type YES or NO.` and the question again |
 
-## Step 5 - wait
+The question looks like this (YES in green, NO in red when the screen can show colours):
 
-Nothing more to type. The order follows how fast evidence disappears: **RAM image first** (a signed driver is loaded for a few minutes),
-then live state (processes, network, services, accounts, registry values), then raw copies of locked files (registry hives, all event
-logs as the original `.evtx` files AND parsed to CSV, `$MFT`, USN journal, Prefetch, browser data ...), then parsers and analysis, then the report and the archive. In the lab a full run took about 5 to 15 minutes; a busy system with a large RAM takes longer. Every item has a fixed safety time limit and the report shows how long each item took. Ctrl+C stops C0F and keeps what was collected so far. Items with nothing to collect are still listed (EMPTY / NOT_FOUND) and the HTML report shows "no data found". Do not shut the machine down while it runs.
+    Type YES to start or NO to exit/quit (Ctrl+C or X also exits):
 
-## Step 6 - the result
+## Step 6 - wait, and watch the progress
 
-At the end you get one line per step and `COLLECTION FINISHED - status: COMPLETE`, then the end notice with **Output folder** (where the result is) and **HTML report** (inside the archive, after extracting). In the output folder:
+| Step | Do this | You should see |
+|---|---|---|
+| 6.1 | **Do not press anything.** The last line refreshes by itself | `... Raw file copy: 1200/3290 files, 2.10 GB, 4m10s` |
+| 6.2 | Leave the machine on. Do not reboot, log off or close the window | new lines for every finished item |
+| 6.3 | To stop early: press **Ctrl+C**, then type `YES`. Type `NO` to go on | `Stopping safely`; the report and the archive of what was collected are still made |
 
-    <HOST>_<IP>_<date>_<time>-<5 digits>_UTC<offset>.7z         the evidence (AES-256, file names encrypted)
-    ... .sha256     ... .report.txt     ... .custody.txt         hash, readable report, chain-of-custody summary
+Order: **RAM first**, then live state (processes, network, SMB, services, accounts, registry), then locked files (registry hives, event logs, `$MFT`, USN journal,
+browser data), then the parsers, the report and the archive. "Reading the file table first" can take some minutes on a disk with millions of files. A mouse click in the window does not pause C0F.
 
-**The password is the real short host name**, exactly as Windows reports it (the host name in the file names may have unsafe characters replaced by `-`; the password is the real name). The report and the custody
-file show the Incident ID, Incident name and Collector name you entered.
+## Step 7 - take the result
 
-## Step 7 - take the result and check it
+| Step | Do this | You should see |
+|---|---|---|
+| 7.1 | Wait for the end notice | `COLLECTION FINISHED - status: COMPLETE` (or `WITH FAILURES`: some items could not be collected, see step 9) |
+| 7.2 | Note the **Output folder** and the **SHA-256** on the screen | four files: `.7z`, `.sha256`, `.report.txt`, `.custody.txt` |
+| 7.3 | Copy the **whole output folder** to your workstation | the same four files |
+| 7.4 | Check the hash: `certutil -hashfile <archive>.7z SHA256` | the same value as in the `.sha256` file |
+| 7.5 | Write the hash, the date and the names into your chain-of-custody form | - |
+| 7.6 | Delete the copy on the target only after 7.4 is correct | - |
 
-Copy the whole output folder to your workstation. Check the hash, then extract (7-Zip, the one in the kit works too):
+## Step 8 - open the archive
 
-    certutil -hashfile <archive>.7z SHA256                     (compare with the .sha256 file)
-    C0F-KIT\bin\x64\7za.exe x <archive>.7z -p<short host name>
+| Step | Do this | You should see |
+|---|---|---|
+| 8.1 | Make a **short folder** on your workstation, e.g. `C:\x` | long paths are the most common extraction problem |
+| 8.2 | Extract with **7-Zip**, not with the Windows Explorer: right-click -> 7-Zip -> Extract to `C:\x`. Or run the command below | the password question |
+| 8.3 | Type the password: the **short host name** of the target, exactly as Windows shows it (`hostname`) | `Everything is Ok` |
 
-Record the hash and the transfer in your chain-of-custody form. The archive holds password hashes and personal data: store it in a
-restricted place, and delete the copy on the examined system only after the transfer is verified.
+    C0F-KIT\bin\x64\7za.exe x <archive>.7z -oC:\x -p<short host name>
 
-## Step 8 - look at the evidence
+## Step 9 - read the evidence
 
-Open the `C0F Windows <HOST>-....html` report from the extracted folder in a browser and point it at the folder: it lists the collected
-files like a file explorer, shows browser history and downloads, and re-checks every file against its recorded hash (a changed file gets a
-red warning but still opens). Start with `report.txt`; every parsed artefact is a CSV beside the raw copy.
+| Step | Do this | You should see |
+|---|---|---|
+| 9.1 | Open `C0F Windows <HOST>-....html` in the extracted folder with a browser | the report start page |
+| 9.2 | Click the button and choose the **extracted folder** | the overview and the integrity check |
+| 9.3 | Wait for the integrity check | a green **✔** `Integrity check passed`. A red **X** = a file differs; the report names the likely cause |
+| 9.4 | Open `report.txt`, then `errors.csv` | `errors.csv` lists every error with its **likely cause** and **how to fix it** |
+| 9.5 | Open the artifacts on the left. The **↑** button goes one folder up | events, accounts, connections, browser data ... |
+
+SMB questions are answered by these files:
+
+| Question | File |
+|---|---|
+| Is SMB on, which versions, is signing required? | `live\smb-summary.txt` |
+| Who is connected now, with which SMB version? | `live\smb-sessions.csv`, `live\smb-versions.txt` (Dialect) |
+| Which files are open now, by whom? | `live\smb-open-files.csv` |
+| Which shares exist and who may use them? | `live\shares-detail.csv`, `live\share-acl.csv` |
+| Who used a share in the past? | `parsed\events-highlights.csv`: 5140, 5145, and 4624 type 3. `live\audit-policy.csv` tells whether Windows records them at all. The newest events (last hour) are also in `live\events-last-hour\` |
 
 ---
 
@@ -106,6 +142,8 @@ Copy `c0f.conf.template` to `c0f.conf` (same folder as `c0f.exe`), write the ans
 
     .\c0f.exe --unattended
     .\c0f.exe --unattended E:\answers.conf
+
+    .\c0f.exe --debug                       (more detail in the log, plus a readable copy next to the archive)
 
 A key that is missing takes its default. `dry_run=Y` in the file shows the warning screen and the space estimate and collects nothing - a good first test.
 Never put a database password in the file.
@@ -118,8 +156,11 @@ Never put a database password in the file.
 | `WARNING: the kit check did NOT pass` (collection continues) | a kit file is missing or changed, often removed by antivirus | allow the folder in the security product, copy a fresh kit, verify it again |
 | `WARNING: probably not enough free space` | the output disk may be too small | collection continues; large items are skipped or stopped when the free space reaches the floor (listed as `NO_SPACE`); choose a bigger external disk at the output folder question, or answer `N` to the memory dump |
 | `signature NOT checked` (Windows 7, 8.1, Server 2012 R2) | the kit's `minisign.exe` needs update KB2999226 and cannot start; the file hashes are still checked | collection continues; install the update or check the signature on your workstation |
-| exit 2 | an unknown option, a missing answers file, or you did not type `YES` | read the message; run again |
-| exit 1 | finished, but some items failed (listed in `failures.csv` and the report) | normal on locked or missing items; read the report |
+| exit 2 | an unknown option or a missing answers file | read the message; run again |
+| exit 1 | you left at a question, or C0F finished but some items failed or you stopped it | read `errors.csv`: cause and fix of every error |
+| the progress line stands still for many minutes | one very large step, or a slow disk | wait; the time in the line keeps counting. `c0f-run.log` gets a `still working` line every 30 seconds |
+| red **X** in the report, `0 bytes now` or `MISSING` | the extraction failed, usually because of long paths | extract again with 7-Zip into `C:\x` (step 8) |
+| you need help with an error | - | send `c0f-run.log` and `errors.csv` (they hold user names and paths, no passwords) |
 | exit 6 | the archive could not be created; the working folder is kept (NOT encrypted) | free space and run again; protect the folder |
 
 The order of a run and every item: [REFERENCE.md](REFERENCE.md).

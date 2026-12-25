@@ -43,7 +43,7 @@ You do **not** name any file, folder or system: the collection list is built in.
 | 6 | Containers: also images and volume data (asked only if Docker is found) | `N` (no answer in 2 minutes = `N`) |
 | 7 | Database forensic data (asked only if a database is found) | `N` (no answer in 2 minutes = `N`) |
 
-4. Type `YES` at the warning screen and wait. The result is **one encrypted archive** next to the kit (password = the real short host
+4. Type `YES` at the warning screen (`NO`, `X` or Ctrl+C leaves) and wait; a line shows the progress. `errors.csv` lists the likely cause and the fix of every error. The result is **one encrypted archive** next to the kit (password = the real short host
    name), with a report, a chain-of-custody file and a SHA-256 file beside it.
 
 Without questions: copy `c0f.conf.template` to `c0f.conf`, write the answers, and run `c0f.exe --unattended` (or `--unattended E:\answers.conf`).

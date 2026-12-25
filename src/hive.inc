@@ -167,7 +167,7 @@ static void parse_registry_all(void) {
   if (!fo || !fu || !fb || !fs || !fa) { item("PARSE-REG", "registry hives parsed to CSV", "FAILED", "cannot write"); return; }
   fprintf(fo, "hive,key,key_last_write_utc,value_name,type,data\n"); fprintf(fu, "source,guid,name,run_count,focus_count,focus_ms,last_run_utc\n"); fprintf(fb, "sid,path,last_execution_utc\n"); fprintf(fs, "position,path,last_modified_utc,format\n");
   fprintf(fa, "path,sha1,size,link_date,publisher,product,version,name,key_last_write_utc\n"); int hives = 0, bad = 0, replayed = 0; uint64_t rows = 0;
-  for (int i = 0; i < n; i++) { hive h; memset(&h, 0, sizeof h); if (!hive_load(names[i], &h)) { bad++; continue; } hives++; replayed += h.replayed; char lab[200]; hive_name_of(names[i], lab, sizeof lab); const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i];
+  for (int i = 0; i < n && !STOP; i++) { hive h; memset(&h, 0, sizeof h); if (!hive_load(names[i], &h)) { bad++; continue; } hives++; replayed += h.replayed; char lab[200]; hive_name_of(names[i], lab, sizeof lab); const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i];
     uint32_t root = r32(h.d + 0x24);
     if (!_stricmp(bn, "SYSTEM")) { uint32_t curset = 1; { uint32_t sel = hfind(&h, root, "Select"); if (sel != 0xFFFFFFFFu) hvalues(&h, sel, sel_val, &curset); } char cs[32]; snprintf(cs, sizeof cs, "ControlSet%03u", (unsigned)(curset > 0 && curset < 10 ? curset : 1));
       for (size_t t = 0; t < sizeof T_SYSTEM / sizeof T_SYSTEM[0]; t++) { char full[300]; const char *tp = T_SYSTEM[t].path; if (!strncmp(tp, "CCS\\", 4)) snprintf(full, sizeof full, "%s\\%s", cs, tp + 4); else snprintf(full, sizeof full, "%s", tp); rows += dump_path(&h, root, fo, lab, full, T_SYSTEM[t].depth); }
