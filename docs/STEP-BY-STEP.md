@@ -108,7 +108,7 @@ browser data), then the parsers, the report and the archive. "Reading the file t
 
 | Step | Do this | You should see |
 |---|---|---|
-| 8.1 | Make a **short folder** on your workstation, e.g. `C:\x` | long paths are the most common extraction problem |
+| 8.1 | Make a **short folder** on your workstation, e.g. `C:\x` | browsers on Windows cannot open files with a path of 260 or more characters |
 | 8.2 | Extract with **7-Zip**, not with the Windows Explorer: right-click -> 7-Zip -> Extract to `C:\x`. Or run the command below | the password question |
 | 8.3 | Type the password: the **short host name** of the target, exactly as Windows shows it (`hostname`) | `Everything is Ok` |
 
@@ -159,7 +159,8 @@ Never put a database password in the file.
 | exit 2 | an unknown option or a missing answers file | read the message; run again |
 | exit 1 | you left at a question, or C0F finished but some items failed or you stopped it | read `errors.csv`: cause and fix of every error |
 | the progress line stands still for many minutes | one very large step, or a slow disk | wait; the time in the line keeps counting. `c0f-run.log` gets a `still working` line every 30 seconds |
-| red **X** in the report, `0 bytes now` or `MISSING` | the extraction failed, usually because of long paths | extract again with 7-Zip into `C:\x` (step 8) |
+| **path too long** in the report (orange) | Windows browsers cannot open files whose full path has 260 or more characters. The files are not checked; this is not a sign of a change | move or rename the extracted folder to `C:\x` and open the report again |
+| red **X** in the report, or `MISSING` | the file differs from the recorded hash, is empty, or was not extracted | read the likely cause in the report; extract again with 7-Zip into `C:\x` and compare |
 | you need help with an error | - | send `c0f-run.log` and `errors.csv` (they hold user names and paths, no passwords) |
 | exit 6 | the archive could not be created; the working folder is kept (NOT encrypted) | free space and run again; protect the folder |
 

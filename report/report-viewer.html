@@ -164,7 +164,7 @@ function openDir(n){
   for(const f of n.f.slice().sort((a,b)=>a.n.localeCompare(b.n)))rows.push({file:f,name:f.n,size:f.size,mt:f.mt||'',miss:f.missing?1:0});
   const showSha=VIEW==='col'||true;let h='<table class="g"><thead><tr><th>Name</th><th>Size</th><th>Modified</th>'+'<th>Status</th>'+'<th>SHA-256</th><th>'+(VIEW==='col'?'Original path / source':'Details')+'</th></tr></thead><tbody>';
   rows.forEach((r,i)=>{const rel=r.file?(r.file.rel):null;const m=rel?META.get(rel):null;
-    h+='<tr class="r" data-i="'+i+'"><td>'+(r.dir?'📁 ':'📄 ')+esc(r.name)+'</td><td>'+(r.dir?'<span class="nc2">'+r.cnt+' items</span>':esc(human(r.size)))+'</td><td>'+esc(r.mt)+'</td>'+'<td>'+(r.miss?'<span class="bad">'+(r.dir?r.miss+' MISSING':'MISSING')+'</span>':istat(r))+'</td>'+'<td>'+esc(m&&m.sha?m.sha.slice(0,16)+'…':'')+'</td><td>'+esc(m?(VIEW==='col'?(m.o||m.src||''):(m.it||'')):'')+'</td></tr>';});
+    h+='<tr class="r" data-i="'+i+'"><td>'+(r.dir?'📁 ':'📄 ')+esc(r.name)+'</td><td>'+(r.dir?'<span class="nc2">'+r.cnt+' items</span>':esc(human(r.size)))+'</td><td>'+esc(r.mt)+'</td>'+'<td>'+(r.miss?'<span class="bad">'+(r.dir?r.miss+' MISSING':hid(r.file.rel)?'path too long':'MISSING')+'</span>':istat(r))+'</td>'+'<td>'+esc(m&&m.sha?m.sha.slice(0,16)+'…':'')+'</td><td>'+esc(m?(VIEW==='col'?(m.o||m.src||''):(m.it||'')):'')+'</td></tr>';});
   if(!rows.length)h+='<tr><td colspan="6" class="empty">Empty folder</td></tr>';
   $('#view').innerHTML=h+'</tbody></table>';
   $('#view').querySelectorAll('tr.r').forEach(tr=>tr.onclick=()=>{const r=rows[+tr.dataset.i];if(r.dir){SEL.add(VIEW+r.dir.p);renderTree();openDir(r.dir);}else openFile(r.file);});
@@ -184,7 +184,7 @@ async function openFile(leaf){
   const m=rel?META.get(rel):null,f=rel?FILES.get(rel):null;
   
   $('#title').textContent=(m&&m.o)||rel||leaf.n;if(m&&m.o)$('#path').value=m.o;else if(rel)$('#path').value=rel;
-  if(!f){$('#view').innerHTML='<div class="empty"><b class="bad" style="font-size:18px">MISSING FILE</b><br><br>The toolkit recorded this file at collection time, but it is not in the folder now.<br>It was probably removed, deleted, renamed or not extracted from the archive.<br>Its recorded path, size, times and hashes are shown below.</div>';fileInfo(leaf,m,null);return;}
+  if(!f){$('#view').innerHTML='<div class="empty"><b class="bad" style="font-size:18px">MISSING FILE</b><br><br>The toolkit recorded this file at collection time, but it is not in the folder now.<br>'+(hid(leaf.rel)?'Its folder path is probably too long for this browser. '+esc(LPFIX):'It was probably removed, deleted, renamed or not extracted from the archive.')+'<br>Its recorded path, size, times and hashes are shown below.</div>';fileInfo(leaf,m,null);return;}
   FV={rel,f,m,leaf,off:0,mode:'text'};iwarnFor(rel);
   const head=new Uint8Array(await f.slice(0,8192).arrayBuffer());FV.head=head;
   const lower=leaf.n.toLowerCase();
@@ -288,16 +288,22 @@ async function sha256File(file){ // streaming SHA-256
 }
 
 /* ---------------- integrity check: every file is hashed and compared with the hash recorded at collection time ---------------- */
-let INTEG=new Map(),IV={total:0,done:0,bad:0,unk:0,run:false,stop:false,extra:[],man:null,ok:0};
+let INTEG=new Map(),IV={total:0,done:0,bad:0,unk:0,run:false,stop:false,extra:[],man:null,ok:0,nr:0,nrMin:0};
 const hexs=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
 async function hashFile(f){
   if(f.size<=268435456&&window.crypto&&crypto.subtle){try{return hexs(await crypto.subtle.digest('SHA-256',await f.arrayBuffer()));}catch(e){}}
   return sha256File(f);
 }
 const NEUTRAL=rel=>OS==='linux'?rel.startsWith('99_custody/'):rel.indexOf('/')<0;   // files the kit writes after the list was made
+/* Windows browsers cannot open a file whose full path has 260 or more characters (listed with 0 bytes, reading fails) and do not list folders of 258 or more: a limit of the browser, not a change of the evidence */
+const LPWHY='this browser could not open the file (it shows 0 bytes and reading it fails). On Windows this happens when the full path has 260 or more characters',LPFIX='Move or rename the extracted folder so that its path is very short, for example C:\\x, and open the report again. If the files are still listed here, extract the archive again with 7-Zip into C:\\x.';
+const dlen=rel=>Math.max(0,rel.lastIndexOf('/')),hid=rel=>IV.nrMin>0&&dlen(rel)>=IV.nrMin-2;
+const lostN=()=>MISSING.filter(r=>!hid(r)).length,pathN=()=>IV.nr+MISSING.length-lostN();
 function setI(rel,s,why){const o=INTEG.get(rel);if(o&&o.s==='bad')return;INTEG.set(rel,{s,why});if(s==='bad')IV.bad++;}
 async function checkOne(rel){
   const f=FILES.get(rel),m=META.get(rel);if(!f||!m||!m.sha)return null;
+  if(f.size===0&&m.size>0){let e=null;try{await f.arrayBuffer();}catch(x){e=x;}
+    if(e){const o=INTEG.get(rel);if(!o||o.s!=='nr'){INTEG.set(rel,{s:'nr',why:LPWHY});IV.nr++;if(!IV.nrMin||rel.length<IV.nrMin)IV.nrMin=rel.length;}return 'nr';}}
   if(/sparse:/.test(m.nt||'')){INTEG.set(rel,{s:'unk',why:'The kit hashed this sparse file per data extent; the hash cannot be recomputed from an extracted copy. Size is compared only.'});return 'unk';}
   if(f.size!==m.size){setI(rel,'bad','size is '+f.size.toLocaleString()+' bytes now, '+m.size.toLocaleString()+' recorded');return 'bad';}
   let h;try{h=await hashFile(f);}catch(e){INTEG.set(rel,{s:'err',why:'could not be read: '+e});return 'err';}
@@ -312,7 +318,7 @@ async function manifestCheck(){
   IV.man=!exp?{s:'none',h,why:'no recorded hash of '+mrel+' found in '+crel}:(h===exp?{s:'ok',h}:{s:'bad',h,exp});
 }
 async function startVerify(){
-  IV={total:0,done:0,bad:0,unk:0,run:true,stop:false,extra:[],man:null,ok:0};INTEG=new Map();
+  IV={total:0,done:0,bad:0,unk:0,run:true,stop:false,extra:[],man:null,ok:0,nr:0,nrMin:0};INTEG=new Map();
   const list=[];
   for(const [rel,f] of FILES){const m=META.get(rel);
     if(!m){if(!NEUTRAL(rel)){INTEG.set(rel,{s:'extra',why:'not listed in the manifest (added after collection?)'});IV.extra.push(rel);}continue;}
@@ -327,17 +333,18 @@ async function startVerify(){
   }
   IV.run=false;integBanner();refreshViews();
 }
-function nProblems(){return IV.bad+IV.extra.length+MISSING.length+((IV.man&&IV.man.s==='bad')?1:0);}
+function nProblems(){return IV.bad+IV.extra.length+lostN()+((IV.man&&IV.man.s==='bad')?1:0);}
 function integBanner(){
   const b=$('#integ');if(!b)return;
   if(IV.run){const pc=IV.total?Math.floor(100*IV.done/IV.total):100;
-    b.className=(IV.bad||IV.extra.length||MISSING.length)?'warn':'run';
-    b.innerHTML='<span>'+(IV.bad||IV.extra.length||MISSING.length?'⚠ ':'🔎 ')+'Checking file hashes against the manifest… '+IV.done.toLocaleString()+' / '+IV.total.toLocaleString()+' ('+pc+'%)</span><span class="pb"><i style="width:'+pc+'%"></i></span><span>changed so far: <b class="'+(IV.bad?'bad':'ok')+'">'+IV.bad+'</b></span><button id="ivstop">Stop check</button>'+(IV.bad||IV.extra.length||MISSING.length?' <button id="ivlist">Show problems</button>':'');
+    b.className=(IV.bad||IV.extra.length||lostN()||pathN())?'warn':'run';
+    b.innerHTML='<span>'+(IV.bad||IV.extra.length||lostN()||pathN()?'⚠ ':'🔎 ')+'Checking file hashes against the manifest… '+IV.done.toLocaleString()+' / '+IV.total.toLocaleString()+' ('+pc+'%)</span><span class="pb"><i style="width:'+pc+'%"></i></span><span>changed so far: <b class="'+(IV.bad?'bad':'ok')+'">'+IV.bad+'</b></span><button id="ivstop">Stop check</button>'+(IV.bad||IV.extra.length||lostN()||pathN()?' <button id="ivlist">Show problems</button>':'');
     const st=$('#ivstop');if(st)st.onclick=()=>{IV.stop=true;};}
   else{
-    const np=nProblems();
-    if(np){const parts=[];if(IV.bad)parts.push('<b>'+IV.bad.toLocaleString()+'</b> file(s) DIFFER from the SHA-256 recorded at collection time');if(MISSING.length)parts.push('<b>'+MISSING.length.toLocaleString()+'</b> recorded file(s) are MISSING');if(IV.extra.length)parts.push('<b>'+IV.extra.length.toLocaleString()+'</b> file(s) are NOT in the manifest');if(IV.man&&IV.man.s==='bad')parts.push('<b>the manifest itself</b> differs from the hash recorded in the report');
-      b.className='warn';b.innerHTML='<span><b class="cross">X</b> <b class="bad">WARNING:</b> '+parts.join(' · ')+'. These files can still be opened, but their content is UNVERIFIED: it may have been modified, replaced or damaged after collection.'+(IV.stop?' (check was stopped early)':'')+'</span><button id="ivlist">Show problems</button>';}
+    const np=nProblems(),pn=pathN(),ptxt=pn?'<b class="warnc">⚠ '+pn.toLocaleString()+' file(s) could NOT be opened by this browser</b> and are not verified. Likely cause: the folder path is too long. This is not a sign of a change. '+esc(LPFIX):'';
+    if(np){const parts=[];if(IV.bad)parts.push('<b>'+IV.bad.toLocaleString()+'</b> file(s) DIFFER from the SHA-256 recorded at collection time');if(lostN())parts.push('<b>'+lostN().toLocaleString()+'</b> recorded file(s) are MISSING');if(IV.extra.length)parts.push('<b>'+IV.extra.length.toLocaleString()+'</b> file(s) are NOT in the manifest');if(IV.man&&IV.man.s==='bad')parts.push('<b>the manifest itself</b> differs from the hash recorded in the report');
+      b.className='warn';b.innerHTML='<span><b class="cross">X</b> <b class="bad">WARNING:</b> '+parts.join(' · ')+'. These files can still be opened, but their content is UNVERIFIED: it may have been modified, replaced or damaged after collection.'+(IV.stop?' (check was stopped early)':'')+(ptxt?'<br>'+ptxt:'')+'</span><button id="ivlist">Show problems</button>';}
+    else if(pn){b.className='warn';b.innerHTML='<span>'+ptxt+' <b class="ok">'+IV.ok.toLocaleString()+' other file(s) match the recorded SHA-256.</b>'+(IV.stop?' (check was stopped early)':'')+'</span><button id="ivlist">Show files</button>';}
     else{b.className='good';b.innerHTML='<span><b class="tick">✔</b> <b class="ok">Integrity check passed:</b> '+IV.ok.toLocaleString()+' file(s) match the recorded SHA-256'+(IV.unk?' · '+IV.unk+' sparse file(s) compared by size only':'')+(IV.man&&IV.man.s==='ok'?' · manifest matches the hash in the report':(IV.man&&IV.man.s==='none'?' · manifest hash not checked ('+esc(IV.man.why)+')':''))+(IV.stop?' · check stopped early, not every file was verified':'')+'</span>';}
   }
   const l=$('#ivlist');if(l)l.onclick=()=>{setView('col');showOverview();};
@@ -346,20 +353,20 @@ function refreshViews(){if(CUR&&CUR.dir)openDir(CUR.dir);else if(CUR&&CUR.ov)sho
 function badIn(n){let k=n.f.filter(x=>{const i=INTEG.get(x.rel);return i&&(i.s==='bad'||i.s==='extra');}).length;for(const c of n.d.values())k+=badIn(c);return k;}
 function istat(r){if(r.dir){const k=badIn(r.dir);return k?'<span class="bad">⚠ '+k+' changed</span>':'<span class="ok">present</span>';}
   const i=INTEG.get(r.file.rel);if(!i)return IV.run?'<span class="nc2">present · checking…</span>':'<span class="ok">present</span>';
-  return i.s==='ok'?'<span class="ok"><b class="tick">✔</b> verified</span>':i.s==='bad'?'<span class="bad" title="'+esc(i.why||'')+'"><b class="cross">X</b> <b>CHANGED</b></span>':i.s==='extra'?'<span class="warnc">⚠ not in manifest</span>':i.s==='unk'?'<span class="warnc" title="'+esc(i.why||'')+'">size only</span>':'<span class="warnc">not checked</span>';}
+  return i.s==='ok'?'<span class="ok"><b class="tick">✔</b> verified</span>':i.s==='bad'?'<span class="bad" title="'+esc(i.why||'')+'"><b class="cross">X</b> <b>CHANGED</b></span>':i.s==='extra'?'<span class="warnc">⚠ not in manifest</span>':i.s==='unk'?'<span class="warnc" title="'+esc(i.why||'')+'">size only</span>':i.s==='nr'?'<span class="warnc" title="'+esc(i.why)+'">⚠ path too long</span>':'<span class="warnc">not checked</span>';}
 async function iwarnFor(rel){
   const box=$('#iwarn');box.innerHTML='';const m=META.get(rel);let i=INTEG.get(rel);
   if(!i&&m&&m.sha&&FILES.has(rel)){box.innerHTML='<div class="iw o">Checking this file against the manifest…</div>';await checkOne(rel);i=INTEG.get(rel);if(!(CUR&&CUR.file&&CUR.file.rel===rel))return;}
   if(!i||i.s==='ok'||i.s==='err'&&false){box.innerHTML=i&&i.s==='ok'?'<div class="iw" style="background:rgba(26,127,75,.12);border-bottom:1px solid var(--line)"><b class="tick">✔</b> <b class="tick" style="font-size:1em">SHA-256 matches</b> the value recorded at collection time.</div>':'';return;}
   if(i.s==='bad')box.innerHTML='<div class="iw"><b class="cross">X</b> <b>WARNING: this file has CHANGED since it was collected.</b> '+esc(i.why||'')+'. Recorded SHA-256: <code>'+esc(m&&m.sha||'')+'</code>. Its content is shown below but is NOT verified evidence: it may have been modified, replaced or damaged after collection.'+(whyBad(rel)?'<br><b>Likely cause:</b> '+esc(whyBad(rel)):'')+'</div>';
   else if(i.s==='extra')box.innerHTML='<div class="iw o"><b>⚠ This file is not listed in the manifest.</b> It was not recorded at collection time (added later?). Its content is shown below but is unverified.</div>';
+  else if(i.s==='nr')box.innerHTML='<div class="iw o"><b>⚠ Path too long: this file was not checked:</b> '+esc(i.why)+'. This is not a sign of a change. '+esc(LPFIX)+'</div>';
   else if(i.s==='unk')box.innerHTML='<div class="iw o"><b>Hash not re-checkable.</b> '+esc(i.why||'')+'</div>';
   else if(i.s==='err')box.innerHTML='<div class="iw o"><b>Could not check this file:</b> '+esc(i.why||'')+'</div>';
 }
 /* why a file can look changed although nobody touched it: problems of the extraction, not of the evidence */
-function longPath(rel){return rel&&(rel.length+60)>=240;}
 function whyBad(rel){const f=FILES.get(rel),m=META.get(rel);if(!f||!m)return '';
-  if(f.size===0&&m.size>0)return (longPath(rel)?'the file is empty and its path is very long: the program that extracted the archive (or this browser) could not handle the long path. ':'the file is empty: the extraction failed for this file, or a security product emptied it. ')+'Extract the archive again with 7-Zip into a short folder such as C:\\x and open the report again.';
+  if(f.size===0&&m.size>0)return 'the file really is empty in this folder: the extraction failed for this file, or a security product emptied it. Extract the archive again with 7-Zip into a short folder such as C:\\x and open the report again.';
   if(f.size<m.size)return 'the file is shorter than recorded: the extraction stopped early (disk full?) or the file was cut. Extract the archive again and compare.';
   return '';}
 function icard(){const bad=IV.bad+IV.extra.length||(IV.man&&IV.man.s==='bad');return '<div class="card" style="'+(bad?'border-color:var(--bad)':'')+'"><b class="'+(bad?'bad':'ok')+'">'+(IV.run?'…':IV.bad+IV.extra.length)+'</b><span>changed or unlisted files'+(IV.run?' (checking)':'')+'</span></div>';}
@@ -367,6 +374,8 @@ function problemHtml(){
   const bad=[...INTEG].filter(([r,i])=>i.s==='bad'),ext=[...INTEG].filter(([r,i])=>i.s==='extra');let h='';
   if(IV.man&&IV.man.s==='bad')h+='<h2 class="bad">The manifest itself differs from the recorded hash</h2><div class="nc2">The SHA-256 of the manifest file is not the one written in the report ('+esc(IV.man.exp)+'). Every other check below is only as trustworthy as the manifest. Compare with the outer .custody.txt file next to the archive.</div>';
   if(bad.length)h+='<h2 class="bad">Changed files ('+bad.length+')</h2><div class="nc2">Same name, different content or size than recorded at collection time. You can open them; treat them as unverified:</div>'+bad.slice(0,300).map(([r,i])=>'<div><a class="l" data-chg="'+esc(r)+'">'+esc((META.get(r)||{}).o||r)+'</a> <span class="nc2">'+esc(i.why||'')+(whyBad(r)?' · likely cause: '+esc(whyBad(r)):'')+'</span></div>').join('')+(bad.length>300?'<div class="nc2">… and '+(bad.length-300)+' more</div>':'');
+  const nr=[...INTEG].filter(([r,i])=>i.s==='nr'),hm=MISSING.map((r,k)=>[r,k]).filter(([r])=>hid(r));
+  if(nr.length+hm.length)h+='<h2 class="warnc">Path too long for this browser ('+(nr.length+hm.length)+')</h2><div class="nc2">These files were NOT checked, and this is not a sign of a change: '+esc(LPWHY)+'. Files in folders of 258 or more characters are not listed at all. '+esc(LPFIX)+'</div>'+nr.slice(0,300).map(([r])=>'<div><a class="l" data-chg="'+esc(r)+'">'+esc((META.get(r)||{}).o||r)+'</a> <span class="nc2">'+(META.get(r).size||0).toLocaleString()+' bytes recorded</span></div>').join('')+hm.slice(0,200).map(([r,k])=>'<div><a class="l" data-miss="'+k+'">'+esc((META.get(r)||{}).o||r)+'</a> <span class="nc2">not listed by the browser</span></div>').join('')+(nr.length>300||hm.length>200?'<div class="nc2">… and more</div>':'');
   if(ext.length)h+='<h2 class="warnc">Files not in the manifest ('+ext.length+')</h2>'+ext.slice(0,300).map(([r])=>'<div><a class="l" data-chg="'+esc(r)+'">'+esc(r)+'</a></div>').join('');
   return h;
 }
@@ -376,12 +385,13 @@ async function showOverview(){
   let items=[],nodata=[];try{const rows=await csvOf(OS==='linux'?'99_custody/items.tsv':'items.csv');const h=rows[0];const si=h.indexOf('status');items=rows.slice(1).map(r=>r[si]).filter(Boolean);const ii=h.indexOf('id'),ni=OS==='linux'?h.indexOf('command_or_path'):h.indexOf('item');rows.slice(1).forEach(r=>{if(/^(EMPTY|NOT[_ ]FOUND)$/.test(r[si]))nodata.push(r[ii]+' - '+String(r[ni]||'').slice(0,110));});}catch(e){}
   const cnt={};items.forEach(s=>cnt[s]=(cnt[s]||0)+1);const tot=items.length||1;const col={OK:'#1a7f4b',EMPTY:'#b26a00',NOT_FOUND:'#8a93a5',SKIPPED:'#8a93a5',FAILED:'#b42318',DENIED:'#b42318',PARTIAL:'#b26a00'};
   let size=0;for(const m of META.values())size+=m.size||0;
-  let h='<div class="ov"><div class="cards"><div class="card"><b>'+FILES.size.toLocaleString()+'</b><span>files in collection</span></div>'+icard()+'<div class="card"><b>'+human(size)+'</b><span>recorded size</span></div>'+'<div class="card" style="'+(MISSING.length?'border-color:var(--bad)':'')+'"><b class="'+(MISSING.length?'bad':'ok')+'">'+MISSING.length+'</b><span>missing files</span></div>'+Object.keys(cnt).map(k=>'<div class="card"><b>'+cnt[k]+'</b><span>items '+esc(k)+'</span></div>').join('')+'</div>';
+  let h='<div class="ov"><div class="cards"><div class="card"><b>'+FILES.size.toLocaleString()+'</b><span>files in collection</span></div>'+icard()+'<div class="card"><b>'+human(size)+'</b><span>recorded size</span></div>'+'<div class="card" style="'+(lostN()?'border-color:var(--bad)':'')+'"><b class="'+(lostN()?'bad':'ok')+'">'+lostN()+'</b><span>missing files</span></div>'+(pathN()?'<div class="card" style="border-color:var(--warn)"><b class="warnc">'+pathN()+'</b><span>not opened: path too long</span></div>':'')+Object.keys(cnt).map(k=>'<div class="card"><b>'+cnt[k]+'</b><span>items '+esc(k)+'</span></div>').join('')+'</div>';
   h+='<div class="bar">'+Object.keys(cnt).map(k=>'<span title="'+(/^(EMPTY|NOT[_ ]FOUND)$/.test(k)?'no data found':k)+' '+cnt[k]+'" style="width:'+(100*cnt[k]/tot)+'%;background:'+(col[k]||'#5b7fd6')+'"></span>').join('')+'</div>';
   h+=problemHtml();
   if(nodata.length)h+='<h2>Items with no data found ('+nodata.length+')</h2><div class="nc2">These items ran (or were checked) and found nothing on this system. They stay listed on purpose.</div>'+nodata.slice(0,600).map(x=>'<div class="nc2">'+esc(x)+' : <b>no data found</b></div>').join('');
   h+='<h2>Start here</h2>';[OS==='linux'?'99_custody/report.txt':'report.txt',OS==='linux'?'99_custody/chain-of-custody.txt':'custody.txt',OS==='linux'?'99_custody/items.tsv':'items.csv',OS==='linux'?'99_custody/failures.csv':'failures.csv',OS==='linux'?'99_custody/errors.csv':'errors.csv','live/smb-summary.txt'].forEach(r=>{if(FILES.has(r))h+='<div><a class="l" data-rel="'+esc(r)+'">'+esc(r)+'</a></div>';});
-  if(MISSING.length){h+='<h2 class="bad">Missing files ('+MISSING.length+')</h2><div class="nc2">Recorded by the toolkit but not in this folder (removed, deleted or not extracted). Very long paths are the usual reason: extract the archive again with 7-Zip into a short folder such as C:\\x.</div>'+MISSING.slice(0,200).map((r,i)=>'<div><a class="l" data-miss="'+i+'">'+esc((META.get(r).o)||r)+'</a></div>').join('')+(MISSING.length>200?'<div class="nc2">… and '+(MISSING.length-200)+' more (see the Missing files artifact)</div>':'');}
+  const lost=MISSING.map((r,k)=>[r,k]).filter(([r])=>!hid(r));
+  if(lost.length){h+='<h2 class="bad">Missing files ('+lost.length+')</h2><div class="nc2">Recorded by the toolkit but not in this folder (removed, deleted or not extracted). A very long path can also be the reason: use a short folder such as C:\\x.</div>'+lost.slice(0,200).map(([r,k])=>'<div><a class="l" data-miss="'+k+'">'+esc((META.get(r).o)||r)+'</a></div>').join('')+(lost.length>200?'<div class="nc2">… and '+(lost.length-200)+' more (see the Missing files artifact)</div>':'');}
   h+='<h2>Browse</h2><div>Only what the toolkit collected is shown. <b>Collection</b> = the folders exactly as the toolkit stored them · <b>File system</b> = the original paths of the collected files · <b>Artifacts</b> = parsed browser history, downloads, saved logins'+(OS==='windows'?', MFT, event logs, Prefetch, registry':'')+' and more.</div></div>';
   $('#view').innerHTML=h;$('#view').querySelectorAll('a[data-chg]').forEach(a=>a.onclick=()=>{const r=a.dataset.chg;setView('col');openFile({n:r.split('/').pop(),rel:r,size:FILES.get(r).size});});$('#view').querySelectorAll('a[data-miss]').forEach(a=>a.onclick=()=>{const r=MISSING[+a.dataset.miss];setView('col');openFile({n:r.split('/').pop(),rel:r,size:META.get(r).size,missing:true});});$('#view').querySelectorAll('a[data-rel]').forEach(a=>a.onclick=()=>{VIEW='col';setView('col');openFile({n:a.dataset.rel.split('/').pop(),rel:a.dataset.rel,size:FILES.get(a.dataset.rel).size});});
   $('#info').innerHTML='<span class="k">Collection</span><span class="v">'+esc(ROOTNAME)+'</span>';
