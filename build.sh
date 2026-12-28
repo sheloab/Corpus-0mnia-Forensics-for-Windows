@@ -9,12 +9,14 @@ LDFLAGS="-static -static-libgcc -s -Wl,--no-insert-timestamp"
 mkdir -p build/win
 for a in x86_64 i686; do
   ( cd src && "$a-w64-mingw32-windres" -O coff -o "../build/win/c0f-ntfs-$a.res.o" c0f_ntfs.rc )   # version info + manifest (asInvoker)
-  "$a-w64-mingw32-gcc" $CFLAGS $LDFLAGS -o "build/win/c0f-ntfs-$a.exe" src/c0f_ntfs.c src/ntfs.c src/mft.c src/hash.c src/copy.c "build/win/c0f-ntfs-$a.res.o"
+  "$a-w64-mingw32-gcc" $CFLAGS $LDFLAGS -o "build/win/c0f-ntfs-$a.exe" src/c0f_ntfs.c src/ntfs.c src/mft.c src/hash.c src/copy.c src/livemem.c "build/win/c0f-ntfs-$a.res.o"
   rm -f "build/win/c0f-ntfs-$a.res.o"
   # dependency gate: only KERNEL32 and msvcrt may be imported
   bad=$(x86_64-w64-mingw32-objdump -p "build/win/c0f-ntfs-$a.exe" | awk '/DLL Name:/{print toupper($3)}' | grep -v -E '^(KERNEL32|MSVCRT)\.DLL$' || true)
   if [ -n "$bad" ]; then echo "FAIL: unexpected DLL import(s) in c0f-ntfs-$a.exe: $bad" >&2; exit 1; fi
 done
+# IPv6 structure mirrors (src/iphlp2.h) must match the SDK header in both architectures: compile-only check
+for a in x86_64 i686; do "$a-w64-mingw32-gcc" -std=gnu11 -fsyntax-only -Wall -Wextra -Werror -Isrc -D_WIN32_WINNT=0x0601 -DWINVER=0x0601 tests/layout-check.c; done
 # c0f.exe: the launcher and core is 32-bit (runs on 32- and 64-bit Windows), asks for Administrator through its manifest.
 # It may import KERNEL32, MSVCRT and ADVAPI32 only; iphlpapi and ntdll are loaded at run time.
 ( cd src && i686-w64-mingw32-windres -O coff -o ../build/win/c0f.res.o c0f.rc )

@@ -24,6 +24,7 @@ static int read_conf(void) {
     else if (!strcmp(k, "collector")) snprintf(OPT_COL_S, sizeof OPT_COL_S, "%s", v);
     else if (!strcmp(k, "output_folder")) { if (*v && _stricmp(v, "default")) snprintf(OUT_ANSWER, sizeof OUT_ANSWER, "%s", v); }
     else if (!strcmp(k, "containers_images")) OPT_CTRIMG = yn_conf("containers_images", v, OPT_CTRIMG);
+    else if (!strcmp(k, "temp_files")) OPT_TEMP = yn_conf("temp_files", v, OPT_TEMP);
     else if (!strcmp(k, "db_forensic")) OPT_DBFOR = yn_conf("db_forensic", v, OPT_DBFOR);
     else if (!strcmp(k, "db_folders")) snprintf(DB_FOLDERS, sizeof DB_FOLDERS, "%s", v);
     else if (!strcmp(k, "archive")) OPT_NOARC = !yn_conf("archive", v, !OPT_NOARC);
@@ -31,7 +32,7 @@ static int read_conf(void) {
     else if (!strcmp(k, "dry_run")) OPT_DRY = yn_conf("dry_run", v, OPT_DRY);
     else if (!strcmp(k, "max_file_mb")) { long n = atol(v); if (n >= 1) MAXFILE = (uint64_t)n << 20; else fprintf(stderr, "[C0F] conf: max_file_mb needs a number >= 1\n"); }
     else if (!strcmp(k, "swap") || !strcmp(k, "pcap") || !strcmp(k, "pcap_seconds") || !strcmp(k, "timeline") || !strcmp(k, "e2image") || !strcmp(k, "db_binlogs") || !strcmp(k, "db_wal") || !strcmp(k, "db_data") ||
-             !strcmp(k, "process_dumps") || !strcmp(k, "screenshot") || !strcmp(k, "clipboard") || !strcmp(k, "since_days") || !strcmp(k, "timeout_factor") || !strcmp(k, "kubeconfig") || !strcmp(k, "work_folder") || !strcmp(k, "banner")) { /* Linux-only keys: same file works on both */ }
+             !strcmp(k, "process_dumps") || !strcmp(k, "process_strings") || !strcmp(k, "screenshot") || !strcmp(k, "clipboard") || !strcmp(k, "since_days") || !strcmp(k, "timeout_factor") || !strcmp(k, "kubeconfig") || !strcmp(k, "work_folder") || !strcmp(k, "banner")) { /* Linux-only keys: same file works on both */ }
     else fprintf(stderr, "[C0F] conf: unknown key '%s' ignored\n", k);
   }
   fclose(f); return 1;

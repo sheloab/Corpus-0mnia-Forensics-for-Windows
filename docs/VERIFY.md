@@ -24,7 +24,7 @@ Linux / macOS:
     minisign -Vm SHA256SUMS -P RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p
     sha256sum -c SHA256SUMS
 
-Windows (PowerShell, in the release folder):
+Windows (PowerShell, in the unzipped `C0F-KIT` folder):
 
     .\minisign\x86_64\minisign.exe -Vm SHA256SUMS -P RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p
     Get-Content SHA256SUMS | ForEach-Object { $h,$f = $_ -split '  ',2

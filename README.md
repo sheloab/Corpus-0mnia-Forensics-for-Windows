@@ -5,9 +5,9 @@
 The Windows side of **C0F**, the portable live-response evidence collector (Linux version:
 [Corpus-0mnia-Forensics](https://github.com/sheloab/Corpus-0mnia-Forensics)).
 
-**Status: the signed release so far contains only `c0f-ntfs`** (a raw, read-only NTFS reader). The full collector,
-`c0f.exe`, is built and tested on lab systems (Windows Server 2022, Windows 11) and is documented in
-[docs/GUIDE.md](docs/GUIDE.md) and [docs/REFERENCE.md](docs/REFERENCE.md); it ships in the next signed release.
+What is new, what was tested and the known limits: [docs/RELEASE-NOTES.md](docs/RELEASE-NOTES.md). Signed kits are under
+**Releases**; the source here can be newer than the latest signed kit. More: [docs/GUIDE.md](docs/GUIDE.md),
+[docs/REFERENCE.md](docs/REFERENCE.md).
 
 > **IMPORTANT - STORAGE: a collection needs extra disk space.** `c0f.exe` writes the evidence to a working folder
 > *before* packing it, so the folder and the finished archive exist at the same time: plan for about **twice the
@@ -83,11 +83,11 @@ locked registry hives, event logs and `pagefile.sys` copy.
 One folder, one command, own trusted static programs, no dependency on the programs of the machine under examination:
 
 * catalog-driven collection in order of volatility, per-item time limit, failures and not-collected lists, chain of custody, tools-used list, disk-space estimate before the run
-* RAM image first (WinPmem; question 1 skips it), then live data: processes, modules, network, services, users, registry values, installed programs
+* RAM image first (WinPmem; question 1 skips it), then live data: processes, modules, injected code, open handles, network (IPv4 and IPv6), SMB sessions and shares, services, scheduled tasks, WMI subscriptions, drives, users, registry values, updates, BitLocker, Defender, installed programs
 * raw copy (through the raw NTFS reader, so locked files work) of registry hives with transaction logs, event logs (all `.evtx` files, original plus parsed CSV), Prefetch, LNK and Jump Lists, SRUM, browser data, WebCache, Windows Search, scheduled tasks, WMI, PowerShell history, and of IIS, SQL Server, MySQL, MariaDB, PostgreSQL, MongoDB, web-application, Docker and Kubernetes files where present
 * parsers, with the raw copy kept beside them: event logs (all `.evtx` files, original plus parsed CSV), Prefetch, offline registry (UserAssist, BAM, ShimCache, Amcache), `$MFT` listing, USN journal, browser password keys
 * analysis: anti-forensics indicators and installed-versus-portable program analysis (leads for the analyst, not proof)
-* a per-run HTML report (`C0F Windows <HOST>-yyyymmdd hh-mm-ss.html`) inside the archive for browsing the collected files like a file explorer, including browser history, downloads and saved passwords (decryption is best-effort)
+* a per-run HTML report (`C0F Windows <HOST>-yyyymmdd hh-mm-ss.html`) inside the archive for browsing the collected files like a file explorer, including browser history, downloads, saved passwords and cookies (readable for accounts that are logged on during the run; what cannot be opened is marked `NOT decrypted` with the reason)
 * result: one AES-256 encrypted 7-Zip archive with encrypted file names, named and protected exactly like the Linux kit:
   `<HOST>_<IP>_<DD-Mon-YYYY>_<HH-MM-SS>-<5 digits>_UTC<offset>.7z`, password = the real short host name,
   with `.report.txt`, `.custody.txt` and `.sha256` beside it
@@ -95,15 +95,17 @@ One folder, one command, own trusted static programs, no dependency on the progr
 
 Not done yet: parsing of LNK and Jump Lists, SRUM and WebCache (they are copied raw), a per-process memory dump.
 
+**Tested on:** Windows Server 2022, Windows Server 2012 R2, Windows 11 and Windows 10 (32-bit). `c0f.exe` is a 32-bit program and runs on both 32-bit and 64-bit Windows.
+
 ## Download and verify
 
-1. Download from **Releases**: the zip (everything in one folder), or the loose files.
+1. Download from **Releases**: `C0F-WIN-<version>.zip`, `RELEASE-SHA256SUMS.txt`, `RELEASE-SHA256SUMS.txt.minisig`.
 2. **Verify on your own workstation** before use: see [docs/VERIFY.md](docs/VERIFY.md).
 
-       minisign -Vm SHA256SUMS -P RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p
-       sha256sum -c SHA256SUMS
+       minisign -Vm RELEASE-SHA256SUMS.txt -P RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p
+       sha256sum -c --ignore-missing RELEASE-SHA256SUMS.txt
 
-3. Run `c0f.exe` (the full collector, kit zip) or `c0f-ntfs-x86_64.exe` / `-i686` (the raw reader alone) from an elevated prompt on the target; write the output to external media.
+3. Unzip and double-click `C0F.cmd`, or run `c0f.exe` (`bin\c0f-ntfs-x86_64.exe` / `-i686` is the raw reader alone) from an elevated prompt on the target; write the output to external media.
 
 ## Official release key
 
@@ -111,7 +113,8 @@ Not done yet: parsing of LNK and Jump Lists, SRUM and WebCache (they are copied 
 
 Same key as the Linux kit. Anyone may build and sign their own copy (open license); only this key identifies an official C0F release.
 
-**Authorized use only.** Copies of registry hives and `$MFT` contain password hashes and personal data.
+**Authorized use only.** The result contains password hashes, readable browser passwords and cookies, and personal data. The
+archive password is only the host name: store the archive on an encrypted or access-controlled disk.
 
 ## Repository layout
 

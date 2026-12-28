@@ -109,9 +109,48 @@ static void live_accounts(void) {
 }
 
 /* ---------------------------------------------------------------- extra network tables */
+/* IPv6 neighbours (arp.csv) and routes (routes.csv): the same files and columns as IPv4; the route mask column holds "/prefix".
+ * GetIpNetTable2 and GetIpForwardTable2 need Windows Vista or later: loaded at run time, reported as not available otherwise. */
+typedef DWORD (WINAPI *gn2_t)(USHORT, iphlp_ipnet_table2 **);
+typedef DWORD (WINAPI *gf2_t)(USHORT, iphlp_fwd_table2 **);
+typedef void (WINAPI *fm2_t)(PVOID);
+static const char *nud_state[] = { "unreachable", "incomplete", "probe", "delay", "stale", "reachable", "permanent" };
+/* a link-local address (fe80::/10) gets its interface number as the zone; other addresses get none */
+static void ip6_zone(const BYTE *a, DWORD ifidx, char *o, size_t cap) { ip6(a, (a[0] == 0xfe && (a[1] & 0xc0) == 0x80) ? ifidx : 0, o, cap); }
+static int ip6_arp_rows(FILE *f, HMODULE m, DWORD *err, int *missing) {
+  gn2_t gn2 = (gn2_t)(void *)GetProcAddress(m, "GetIpNetTable2"); fm2_t fm = (fm2_t)(void *)GetProcAddress(m, "FreeMibTable");
+  iphlp_ipnet_table2 *t = NULL; int n = 0; char a[64], mac[64];
+  *missing = !gn2 || !fm; *err = 0; if (*missing) return 0;
+  *err = gn2(23, &t); if (*err != NO_ERROR || !t) { if (t) fm(t); return 0; }
+  iphlp_ipnet_row2 *rows = (iphlp_ipnet_row2 *)((BYTE *)t + offsetof(iphlp_ipnet_table2, Table));
+  for (DWORD i = 0; i < t->NumEntries; i++) {
+    iphlp_ipnet_row2 *r = rows + i; const BYTE *ad = (const BYTE *)&r->Address;
+    if (ad[0] != 23 || ad[1] != 0) continue;                     /* AF_INET6 only */
+    ip6_zone(ad + 8, r->InterfaceIndex, a, sizeof a);
+    mac[0] = 0; for (DWORD j = 0; j < r->PhysicalAddressLength && j < 8; j++) snprintf(mac + strlen(mac), sizeof mac - strlen(mac), "%s%02x", j ? ":" : "", r->PhysicalAddress[j]);
+    fprintf(f, "%s,%s,%s,%lu\n", a, mac, r->State < 7 ? nud_state[r->State] : "?", (unsigned long)r->InterfaceIndex); n++;
+  }
+  fm(t); return n;
+}
+static int ip6_route_rows(FILE *f, HMODULE m, DWORD *err, int *missing) {
+  gf2_t gf2 = (gf2_t)(void *)GetProcAddress(m, "GetIpForwardTable2"); fm2_t fm = (fm2_t)(void *)GetProcAddress(m, "FreeMibTable");
+  iphlp_fwd_table2 *t = NULL; int n = 0; char da[64], na[64], ml[16];
+  *missing = !gf2 || !fm; *err = 0; if (*missing) return 0;
+  *err = gf2(23, &t); if (*err != NO_ERROR || !t) { if (t) fm(t); return 0; }
+  iphlp_fwd_row2 *rows = (iphlp_fwd_row2 *)((BYTE *)t + offsetof(iphlp_fwd_table2, Table));
+  for (DWORD i = 0; i < t->NumEntries; i++) {
+    iphlp_fwd_row2 *r = rows + i; const BYTE *d = (const BYTE *)&r->DestinationPrefix.Prefix, *nh = (const BYTE *)&r->NextHop;
+    if (d[0] != 23 || d[1] != 0) continue;                       /* AF_INET6 only */
+    ip6(d + 8, 0, da, sizeof da); ip6_zone(nh + 8, r->InterfaceIndex, na, sizeof na);
+    snprintf(ml, sizeof ml, "/%u", (unsigned)r->DestinationPrefix.PrefixLength);
+    fprintf(f, "%s,%s,%s,%lu,%lu\n", da, ml, na, (unsigned long)r->InterfaceIndex, (unsigned long)r->Metric); n++;
+  }
+  fm(t); return n;
+}
+
 static void live_network2(void) {
   HMODULE m = LoadLibraryA("iphlpapi.dll"); if (!m) { item("LIVE-NET2", "adapters, ARP, routes", "FAILED", "iphlpapi missing"); return; }
-  int na = 0, nr = 0, nd = 0, ns = 0, nw = 0; char a[24], b[24], c[24];
+  int na = 0, nr = 0, nd = 0, ns = 0, nw = 0; char a[24], b[24], c[24], v6n[200] = "";
   typedef DWORD (WINAPI *gai_t)(PIP_ADAPTER_INFO, PULONG); gai_t gai = (gai_t)(void *)GetProcAddress(m, "GetAdaptersInfo");
   FILE *f = csvopen("adapters.csv", "name,description,mac,ip,mask,gateway,dhcp_enabled,dhcp_server");
   if (f && gai) { ULONG sz = 0; gai(NULL, &sz); IP_ADAPTER_INFO *ai = (IP_ADAPTER_INFO *)malloc(sz + 4096); if (ai && gai(ai, &sz) == NO_ERROR) for (IP_ADAPTER_INFO *p = ai; p; p = p->Next, na++) {
@@ -123,11 +162,17 @@ static void live_network2(void) {
   if (f && gnt) { ULONG sz = 0; gnt(NULL, &sz, TRUE); MIB_IPNETTABLE *t = (MIB_IPNETTABLE *)malloc(sz + 4096); static const char *ty[] = { "?", "other", "invalid", "dynamic", "static" };
     if (t && gnt(t, &sz, TRUE) == NO_ERROR) for (DWORD i = 0; i < t->dwNumEntries; i++, nr++) { MIB_IPNETROW *r = &t->table[i]; char mac[40] = ""; for (DWORD j = 0; j < r->dwPhysAddrLen && j < 8; j++) snprintf(mac + strlen(mac), sizeof mac - strlen(mac), "%s%02x", j ? ":" : "", r->bPhysAddr[j]);
       ip4(r->dwAddr, a); fprintf(f, "%s,%s,%s,%lu\n", a, mac, r->dwType < 5 ? ty[r->dwType] : "?", (unsigned long)r->dwIndex); } free(t); }
+  if (f && m) { DWORD e = 0; int miss = 0; nr += ip6_arp_rows(f, m, &e, &miss);
+    if (miss) snprintf(v6n, sizeof v6n, "; IPv6 neighbours not available (needs Windows Vista or later)");
+    else if (e) snprintf(v6n, sizeof v6n, "; IPv6 neighbours not readable (error %lu)", (unsigned long)e); }
   if (f) fclose(f);
   typedef DWORD (WINAPI *gft_t)(PMIB_IPFORWARDTABLE, PULONG, BOOL); gft_t gft = (gft_t)(void *)GetProcAddress(m, "GetIpForwardTable"); f = csvopen("routes.csv", "destination,mask,next_hop,interface_index,metric");
   if (f && gft) { ULONG sz = 0; gft(NULL, &sz, TRUE); MIB_IPFORWARDTABLE *t = (MIB_IPFORWARDTABLE *)malloc(sz + 4096);
     if (t && gft(t, &sz, TRUE) == NO_ERROR) { for (DWORD i = 0; i < t->dwNumEntries; i++, nd++) { MIB_IPFORWARDROW *r = &t->table[i]; ip4(r->dwForwardDest, a); ip4(r->dwForwardMask, b); ip4(r->dwForwardNextHop, c); fprintf(f, "%s,%s,%s,%lu,%lu\n", a, b, c, (unsigned long)r->dwForwardIfIndex, (unsigned long)r->dwForwardMetric1); } }
     free(t); }
+  if (f && m) { DWORD e = 0; int miss = 0; nd += ip6_route_rows(f, m, &e, &miss);
+    if (miss) snprintf(v6n + strlen(v6n), sizeof v6n - strlen(v6n), "; IPv6 routes not available (needs Windows Vista or later)");
+    else if (e) snprintf(v6n + strlen(v6n), sizeof v6n - strlen(v6n), "; IPv6 routes not readable (error %lu)", (unsigned long)e); }
   if (f) { fclose(f); }
   FreeLibrary(m);
   /* DNS resolver cache: exported by dnsapi.dll without documentation; it is read only, and a failure is reported, not hidden */
@@ -152,20 +197,11 @@ static void live_network2(void) {
   if (f) { fclose(f); }
   if (wt) { FreeLibrary(wt); }
   char dd[200]; snprintf(dd, sizeof dd, "adapters %d, arp %d, routes %d, dns-cache %d, shares %d, sessions %d", na, nr, nd, ns, nw, nse);
+  if (v6n[0]) strncat(dd, v6n, sizeof dd - strlen(dd) - 1);
   item("LIVE-NET2", "adapters, ARP, routes, DNS cache, shares, sessions", (na + nr + nd) ? "OK" : "EMPTY", dd);
 }
 
-/* ---------------------------------------------------------------- modules per process and environment */
-static void live_modules(void) {
-  FILE *f = csvopen("modules.csv", "pid,process,module,path,base_address,size"); if (!f) { item("LIVE-MOD", "loaded modules of every process", "FAILED", "cannot write"); return; }
-  HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); int n = 0, np = 0, denied = 0; if (s == INVALID_HANDLE_VALUE) { fclose(f); item("LIVE-MOD", "loaded modules of every process", "FAILED", "snapshot failed"); return; }
-  PROCESSENTRY32W pe; pe.dwSize = sizeof pe;
-  if (Process32FirstW(s, &pe)) do { if (pe.th32ProcessID == 0) continue; np++; HANDLE ms = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pe.th32ProcessID); if (ms == INVALID_HANDLE_VALUE) { denied++; continue; }
-      MODULEENTRY32W me; me.dwSize = sizeof me; char pn[300], mn[300], mp[PM];
-      if (Module32FirstW(ms, &me)) do { w2u(pe.szExeFile, pn, sizeof pn); w2u(me.szModule, mn, sizeof mn); w2u(me.szExePath, mp, sizeof mp); fprintf(f, "%lu,", (unsigned long)pe.th32ProcessID); csvq(f, pn); fputc(',', f); csvq(f, mn); fputc(',', f); csvq(f, mp); fprintf(f, ",0x%llx,%lu\n", (unsigned long long)(uintptr_t)me.modBaseAddr, (unsigned long)me.modBaseSize); n++; } while (Module32NextW(ms, &me));
-      CloseHandle(ms); } while (Process32NextW(s, &pe));
-  CloseHandle(s); fclose(f); char d[140]; snprintf(d, sizeof d, "modules.csv, %d modules of %d processes (%d processes not readable, normal for protected system processes)", n, np - denied, denied); item("LIVE-MOD", "loaded modules of every process", n ? "OK" : "EMPTY", d);
-}
+/* ---------------------------------------------------------------- environment (modules per process: visib.inc) */
 static void live_env(void) {
   FILE *f = csvopen("environment.csv", "variable,value"); if (!f) { item("LIVE-ENV", "environment variables", "FAILED", "cannot write"); return; }
   wchar_t *e = GetEnvironmentStringsW(); int n = 0; if (e) { for (wchar_t *p = e; *p; p += wcslen(p) + 1) { if (*p == L'=') continue; wchar_t *q = wcschr(p, L'='); if (!q) continue; *q = 0; char k[512], v[4096]; w2u(p, k, sizeof k); w2u(q + 1, v, sizeof v); csvq(f, k); fputc(',', f); csvq(f, v); fputc('\n', f); *q = L'='; n++; } FreeEnvironmentStringsW(e); }

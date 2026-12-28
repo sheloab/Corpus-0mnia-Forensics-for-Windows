@@ -17,20 +17,21 @@ Full detail: [GUIDE.md](GUIDE.md); every item: [REFERENCE.md](REFERENCE.md). (`c
 | 0.3 | Prepare an **external disk** or a network share for the result: about 2 x the collected data, plus the size of the RAM when you take the memory dump | C0F shows the exact estimate before it starts |
 | 0.4 | Ask the security team to **allow the kit folder** in the antivirus / EDR. The RAM tool loads a signed driver and the disk reader opens the raw volume; both can be flagged | no kit file is removed. Never switch protection off for the whole system |
 
-Tested on Windows Server 2022, Windows 11 and Windows Server 2012 R2. Other versions are not tested yet.
+`c0f.exe` runs on 64-bit and 32-bit Windows. Tested on Windows Server 2022, Windows Server 2012 R2, Windows 11 and Windows 10 (32-bit). Other versions are not tested yet.
 
 ## Step 1 - download and verify (on your own workstation, not on the target)
 
 | Step | Do this | You should see |
 |---|---|---|
 | 1.1 | Download `C0F-WIN-<version>.zip`, `RELEASE-SHA256SUMS.txt`, `RELEASE-SHA256SUMS.txt.minisig` and `c0f-minisign.pub` from the release page, into one folder | 4 files |
-| 1.2 | Unzip `C0F-WIN-<version>.zip` there. Open a command prompt in the folder | the folders `C0F-KIT` and `minisign` |
+| 1.2 | Unzip `C0F-WIN-<version>.zip` there. Open a command prompt in the folder | the folder `C0F-KIT` |
 | 1.3 | Run the first command below (signature) | `Signature and comment signature verified` |
 | 1.4 | Run the second command below (hash) | the same value as in `RELEASE-SHA256SUMS.txt` |
 
-    minisign\x86_64\minisign.exe -Vm RELEASE-SHA256SUMS.txt -P RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p
+    C0F-KIT\minisign\x86_64\minisign.exe -Vm RELEASE-SHA256SUMS.txt -P RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p
     certutil -hashfile C0F-WIN-<version>.zip SHA256
 
+This uses the `minisign.exe` that came with the kit. Better: use your own copy, because a replaced kit could also carry a replaced `minisign.exe`.
 Compare the key with the one in the project README too. More: [VERIFY.md](VERIFY.md).
 
 ## Step 2 - copy the kit to the external disk
@@ -103,6 +104,7 @@ browser data), then the parsers, the report and the archive. "Reading the file t
 | 7.4 | Check the hash: `certutil -hashfile <archive>.7z SHA256` | the same value as in the `.sha256` file |
 | 7.5 | Write the hash, the date and the names into your chain-of-custody form | - |
 | 7.6 | Delete the copy on the target only after 7.4 is correct | - |
+| 7.7 | Keep the archive on an encrypted or access-controlled disk. It holds password hashes and **readable browser passwords and cookies**, and its password is only the host name | - |
 
 ## Step 8 - open the archive
 
@@ -122,7 +124,32 @@ browser data), then the parsers, the report and the archive. "Reading the file t
 | 9.2 | Click the button and choose the **extracted folder** | the overview and the integrity check |
 | 9.3 | Wait for the integrity check | a green **✔** `Integrity check passed`. A red **X** = a file differs; the report names the likely cause |
 | 9.4 | Open `report.txt`, then `errors.csv` | `errors.csv` lists every error with its **likely cause** and **how to fix it** |
-| 9.5 | Open the artifacts on the left. The **↑** button goes one folder up | events, accounts, connections, browser data ... |
+| 9.5 | Open the artifacts on the left. The **↑** button goes one folder up | events, accounts, connections (IPv4 and IPv6), browser data ... |
+
+More questions and the file that answers them:
+
+| Question | File |
+|---|---|
+| Which programs were running, since when, by whom, with which command line? | `live\processes.csv` |
+| Which running programs, services, drivers or libraries are not signed, or were changed after signing? | `parsed\signatures.csv` |
+| What is in Desktop, Downloads, Documents and Temp, and from which address was it downloaded? | `parsed\user-files.csv` |
+| What was deleted through the Recycle Bin, when and by whom? | `parsed\recycle-bin.csv` |
+| Is foreign code running inside a normal program? | `live\injected-code.csv`, `live\code-patches.csv` |
+| Which program has a file, registry key or other process open? | `live\handles.csv`, `live\named-pipes.csv` |
+| Which drivers are loaded, and can unsigned drivers load? | `live\kernel-modules.csv`, `live\kernel-state.csv` |
+| Which scheduled tasks exist, what do they run, is one hidden? | `live\scheduled-tasks.csv` (column `note`) |
+| Does WMI start a program when an event happens? | `live\wmi-subscriptions.csv` |
+| Which updates are installed? Is BitLocker on? | `live\hotfixes.csv`, `live\bitlocker.csv` |
+| What did Defender detect, is it switched on? | `live\defender-status.csv`, `live\defender-detections.csv`, `live\defender-threats.csv` |
+| Which passwords and cookies did the browsers of every account store? | open the report, **Artifacts**: `Saved logins (browser)` and `Browser cookies` (entries that cannot be opened say `NOT decrypted` with the reason). Chrome, Edge, Brave, Vivaldi and Opera data opens only for accounts that are **logged on** during the run, so do not log users off before you start |
+| Which drives are attached, and which were connected before (by whom, when)? | `live\drives.csv`, `live\physical-disks.csv`, `parsed\drive-history.csv`, `parsed\drive-events.csv` |
+| Are there restore points or shadow copies from before the incident? | `live\restore-points.csv`, `live\shadow-copies.csv` |
+| Is a program packed, what does it import? | `parsed\program-files.csv` |
+| Were chat, cloud storage or network scan programs used? | `RAW-CHAT`, `RAW-CLOUD`, `RAW-SCAN` in `items.csv`, files under `raw\files\` |
+| Was a remote access or file transfer tool used? | `RAW-REMOTE` and `RAW-TRANSFER` in `items.csv`, files under `raw\files\` |
+| What did the antivirus find before? | `RAW-DEFENDER` and `RAW-AV` in `items.csv`, files under `raw\files\` |
+
+The signature check is done offline: a revoked certificate is not noticed, and "root certificate not trusted here" can also mean that Windows has not downloaded that root yet.
 
 SMB questions are answered by these files:
 

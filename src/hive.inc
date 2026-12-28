@@ -7,7 +7,7 @@
 
 typedef struct { unsigned char *d; uint32_t len; uint64_t visited; int replayed, log_entries; } hive;
 static unsigned char *file_all(const char *path, uint32_t *len) {
-  wchar_t w[PM]; u2w(path, w, PM); HANDLE f = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL); if (f == INVALID_HANDLE_VALUE) return NULL;
+  wchar_t w[PM]; u2wp(path, w, PM); HANDLE f = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL); if (f == INVALID_HANDLE_VALUE) return NULL;
   DWORD sz = GetFileSize(f, NULL); if (sz < 512 || sz > (768u << 20)) { CloseHandle(f); return NULL; } unsigned char *b = (unsigned char *)malloc(sz); DWORD got = 0;
   if (!b || !ReadFile(f, b, sz, &got, NULL) || got != sz) { CloseHandle(f); free(b); return NULL; } CloseHandle(f); *len = sz; return b;
 }
@@ -59,8 +59,14 @@ static uint32_t hfind(hive *h, uint32_t root, const char *path) {     /* key by 
 static const unsigned char *hvalue_data(hive *h, const unsigned char *vk, uint32_t vsz, uint32_t *size, uint32_t *type) {
   if (vsz < 20) return NULL; uint32_t len = r32(vk + 4), off = r32(vk + 8); *type = r32(vk + 12);
   if (len & 0x80000000u) { *size = len & 0x7fffffffu; if (*size > 4) *size = 4; return vk + 8; }
-  if (len > 16344 * 4) { *size = 0; return NULL; } uint32_t cs; const unsigned char *dc = hcell(h, off, &cs); if (!dc) { *size = 0; return NULL; }
-  if (dc[0] == 'd' && dc[1] == 'b') { *size = 0; return NULL; }                                  /* big data block: not expanded */
+  *size = 0; uint32_t cs; const unsigned char *dc = hcell(h, off, &cs); if (!dc) return NULL;
+  if (len > 16344 && cs >= 8 && dc[0] == 'd' && dc[1] == 'b') {                                    /* big data: a value above 16344 bytes (ShimCache on most computers) is stored in parts of 16344 bytes */
+    static unsigned char *big; static uint32_t cap; uint32_t cnt = r16(dc + 2), ls, got = 0; const unsigned char *l = hcell(h, r32(dc + 4), &ls);
+    if (!l || cnt < 2 || 4u * cnt > ls || len > cnt * 16344u) return NULL;
+    if (cap < len) { free(big); big = (unsigned char *)malloc(len); cap = big ? len : 0; if (!big) return NULL; }
+    for (uint32_t i = 0; i < cnt && got < len; i++) { uint32_t ss, k = len - got < 16344 ? len - got : 16344; const unsigned char *sg = hcell(h, r32(l + i * 4), &ss); if (!sg || ss < k) return NULL; memcpy(big + got, sg, k); got += k; }
+    if (got < len) return NULL;
+    *size = len; return big; }                                                                   /* valid until the next big value is read */
   *size = len < cs ? len : cs; return dc;
 }
 typedef void (*val_fn)(const char *name, uint32_t type, const unsigned char *d, uint32_t n, void *arg);
@@ -115,13 +121,16 @@ static void bam_sid_cb(hive *h, uint32_t child, void *a) { bamg *g = (bamg *)a; 
 typedef struct { FILE *f; int n; } shimctx;
 static void shim_val(const char *name, uint32_t type, const unsigned char *d, uint32_t n, void *a) {
   shimctx *s = (shimctx *)a; (void)type; if (!d || strcmp(name, "AppCompatCache") || n < 16) return; char t[48];
-  if (r32(d) == 0xBADC0FEEu) {                                                                    /* Windows 7 / 2008 R2, 64-bit entries of 32 bytes */
-    uint32_t cnt = r32(d + 4); for (uint32_t i = 0; i < cnt && 128 + (i + 1) * 32 <= n; i++) { const unsigned char *e = d + 128 + i * 32; uint32_t pl = r16(e); uint64_t po = r64(e + 8); if (po + pl > n) continue;
-      ft_iso(r64(e + 16), t, sizeof t); char *p = NULL; u16_to_utf8(d + po, pl / 2, &p); fprintf(s->f, "%u,", (unsigned)i); csv_text(s->f, p ? p : ""); fprintf(s->f, ",%s,win7\n", t); free(p); s->n++; } return; }
-  uint32_t off = r32(d); if (off < 16 || off > 512 || off + 12 > n) return;                      /* Windows 8 / 10 / 11: entries start with "10ts" or "00ts" */
+  if (r32(d) == 0xBADC0FEEu) {                                                                    /* Windows 7 / 2008 R2: entries of 48 bytes on 64-bit, 32 bytes on 32-bit Windows */
+    if (n < 160) return; uint32_t cnt = r32(d + 4), es = r32(d + 132) ? 32 : 48; for (uint32_t i = 0; i < cnt && 128ull + (i + 1ull) * es <= n; i++) { const unsigned char *e = d + 128 + i * es; uint32_t pl = r16(e); uint64_t po = es == 48 ? r64(e + 8) : r32(e + 4); if (po > n || pl > n - po) continue;
+      ft_iso(r64(e + (es == 48 ? 16 : 8)), t, sizeof t); char *p = NULL; u16_to_utf8(d + po, pl / 2, &p); fprintf(s->f, "%u,", (unsigned)i); csv_text(s->f, p ? p : ""); fprintf(s->f, ",%s,win7\n", t); free(p); s->n++; } return; }
+  uint32_t off = r32(d); int w8 = n > 142 && (!memcmp(d + 128, "10ts", 4) || !memcmp(d + 128, "00ts", 4)) && (off < 16 || off == 128);   /* Windows 8 / 8.1 / 2012 / 2012 R2: header of 128 bytes */
+  if (w8) off = 128; else if (off < 16 || off > 512 || off + 12 > n) return;                      /* Windows 10 / 11 / 2016 and later: the first number is the header size */
   uint32_t idx = 0; while (off + 14 <= n && (!memcmp(d + off, "10ts", 4) || !memcmp(d + off, "00ts", 4))) {
-    uint32_t es = r32(d + off + 8); uint32_t pl = r16(d + off + 12); if (off + 14 + pl + 8 > n) break; ft_iso(r64(d + off + 14 + pl), t, sizeof t); char *p = NULL; u16_to_utf8(d + off + 14, pl / 2, &p);
-    fprintf(s->f, "%u,", (unsigned)idx++); csv_text(s->f, p ? p : ""); fprintf(s->f, ",%s,win8+\n", t); free(p); s->n++; off += 12 + es; }
+    uint32_t es = r32(d + off + 8), pl = r16(d + off + 12), tp = 14 + pl; if (es > n || off + 12 + es > n) break;
+    if (w8) { if (off + tp + 2 > n) break; tp += 2u + r16(d + off + tp) + 8; }                    /* package name and two flag fields stand before the time */
+    if (off + tp + 8 > n) break; ft_iso(r64(d + off + tp), t, sizeof t); char *p = NULL; u16_to_utf8(d + off + 14, pl / 2, &p);
+    fprintf(s->f, "%u,", (unsigned)idx++); csv_text(s->f, p ? p : ""); fprintf(s->f, ",%s,%s\n", t, w8 ? "win8" : "win10+"); free(p); s->n++; off += 12 + es; }
 }
 typedef struct { FILE *f; } amctx;
 typedef struct { char path[1024], sha1[64], size[24], link[48], pub[256], prod[256], ver[96], name[256], lw[48]; } amrow;
@@ -138,20 +147,29 @@ static void am_cb(hive *h, uint32_t child, void *a) {
 /* ---- targets */
 typedef struct { const char *path; int depth; } tgt;
 static const tgt T_SYSTEM[] = { { "Select", 0 }, { "CCS\\Control\\ComputerName", 1 }, { "CCS\\Control\\TimeZoneInformation", 0 }, { "CCS\\Control\\Session Manager", 0 }, { "CCS\\Control\\Lsa", 0 }, { "CCS\\Control\\Terminal Server", 0 }, { "CCS\\Control\\SafeBoot", 1 },
-  { "CCS\\Services", 2 }, { "CCS\\Enum\\USBSTOR", 3 }, { "CCS\\Enum\\USB", 3 }, { "MountedDevices", 0 }, { "CCS\\Control\\Windows", 0 }, { "CCS\\Services\\Tcpip\\Parameters\\Interfaces", 1 }, { "CCS\\Services\\SharedAccess\\Parameters\\FirewallPolicy", 2 } };
+  { "CCS\\Services", 2 }, { "CCS\\Enum\\USBSTOR", 3 }, { "CCS\\Enum\\USB", 3 }, { "CCS\\Enum\\SCSI", 2 }, { "CCS\\Enum\\SWD\\WPDBUSENUM", 1 }, { "MountedDevices", 0 }, { "CCS\\Control\\Windows", 0 }, { "CCS\\Services\\Tcpip\\Parameters\\Interfaces", 1 }, { "CCS\\Services\\SharedAccess\\Parameters\\FirewallPolicy", 2 } };
 static const tgt T_SOFTWARE[] = { { "Microsoft\\Windows\\CurrentVersion\\Run", 0 }, { "Microsoft\\Windows\\CurrentVersion\\RunOnce", 0 }, { "Microsoft\\Windows\\CurrentVersion\\Uninstall", 1 }, { "Microsoft\\Windows NT\\CurrentVersion", 0 }, { "Microsoft\\Windows NT\\CurrentVersion\\Winlogon", 0 },
   { "Microsoft\\Windows NT\\CurrentVersion\\Windows", 0 }, { "Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options", 1 }, { "Microsoft\\Windows NT\\CurrentVersion\\ProfileList", 1 }, { "Microsoft\\Windows NT\\CurrentVersion\\NetworkList\\Profiles", 1 },
-  { "Microsoft\\Windows Defender\\Exclusions", 2 }, { "Policies\\Microsoft\\Windows Defender", 3 }, { "Microsoft\\Active Setup\\Installed Components", 1 }, { "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run", 0 }, { "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall", 1 } };
+  { "Microsoft\\Windows Defender\\Exclusions", 2 }, { "Policies\\Microsoft\\Windows Defender", 3 }, { "Microsoft\\Active Setup\\Installed Components", 1 }, { "Microsoft\\Windows Portable Devices\\Devices", 1 }, { "Microsoft\\Windows NT\\CurrentVersion\\EMDMgmt", 1 }, { "Microsoft\\Windows Search\\VolumeInfoCache", 1 }, { "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run", 0 }, { "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall", 1 } };
 static const tgt T_USER[] = { { "Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0 }, { "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce", 0 }, { "Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows", 0 }, { "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU", 0 },
   { "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\TypedPaths", 0 }, { "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RecentDocs", 1 }, { "Software\\Microsoft\\Terminal Server Client\\Servers", 2 }, { "Software\\Microsoft\\Terminal Server Client\\Default", 0 },
-  { "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Map Network Drive MRU", 0 }, { "Environment", 0 }, { "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall", 1 } };
+  { "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Map Network Drive MRU", 0 }, { "Environment", 0 }, { "Network", 1 }, { "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2", 1 }, { "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall", 1 } };
+/* A7: original path of a copy stored under raw\files\<drive>\_long\ (from long-paths.csv written by c0f-ntfs); 0 = not a long-path copy or not listed */
+static int long_orig(const char *path, char *o, size_t on) {
+  const char *r = strstr(path, "\\raw\\files\\"); if (!r || !r[11] || _strnicmp(r + 12, "\\_long\\", 7)) return 0;
+  char mp[PM]; snprintf(mp, sizeof mp, "%.*s\\_long\\long-paths.csv", (int)(r + 12 - path), path); FILE *f = fopen_u(mp, L"rb"); if (!f) return 0;
+  static char ln[200100];   /* a line holds two paths: up to 32767 characters each, up to 3 bytes per character */ int hit = 0; const char *want = r + 11; size_t wl = strlen(want);
+  while (!hit && fgets(ln, sizeof ln, f)) { if (ln[0] != '"' || strncmp(ln + 1, want, wl) || strncmp(ln + 1 + wl, "\",\"", 3)) continue;
+    char *q = ln + wl + 4, *e = strchr(q, '"'); if (e) { *e = 0; snprintf(o, on, "%s", q); hit = 1; } }
+  fclose(f); return hit;
+}
 static void hive_name_of(const char *path, char *o, size_t on) {      /* label for the csv: hive file plus user folder when there is one */
   const char *bn = strrchr(path, '\\'); bn = bn ? bn + 1 : path; const char *us = strstr(path, "\\Users\\"); if (!us) us = strstr(path, "\\ServiceProfiles\\"); if (!us) us = strstr(path, "\\systemprofile");
   if (us && (!_stricmp(bn, "NTUSER.DAT") || !_stricmp(bn, "UsrClass.dat"))) { char u[128] = ""; const char *p = strchr(us + 1, '\\'); if (p) { p++; const char *e = strchr(p, '\\'); size_t n = e ? (size_t)(e - p) : strlen(p); if (n > 127) n = 127; memcpy(u, p, n); u[n] = 0; } snprintf(o, on, "%s:%s", u, bn); }
   else snprintf(o, on, "%s", bn);
 }
 static void hive_find(const char *dir, char (*names)[PM], int *n, int max) {
-  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2w(dir, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd); HANDLE hh = FindFirstFileW(w, &fd); if (hh == INVALID_HANDLE_VALUE) return;
+  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2wp(dir, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd); HANDLE hh = FindFirstFileW(w, &fd); if (hh == INVALID_HANDLE_VALUE) return;
   do { if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue; w2u(fd.cFileName, nm, sizeof nm); snprintf(sub, sizeof sub, "%s\\%s", dir, nm);
     if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && _stricmp(nm, "RegBack")) hive_find(sub, names, n, max); }
     else if ((!_wcsicmp(fd.cFileName, L"SYSTEM") || !_wcsicmp(fd.cFileName, L"SOFTWARE") || !_wcsicmp(fd.cFileName, L"NTUSER.DAT") || !_wcsicmp(fd.cFileName, L"Amcache.hve") || !_wcsicmp(fd.cFileName, L"UsrClass.dat")) && *n < max) { snprintf(names[*n], PM, "%s", sub); (*n)++; } } while (FindNextFileW(hh, &fd));
@@ -167,7 +185,7 @@ static void parse_registry_all(void) {
   if (!fo || !fu || !fb || !fs || !fa) { item("PARSE-REG", "registry hives parsed to CSV", "FAILED", "cannot write"); return; }
   fprintf(fo, "hive,key,key_last_write_utc,value_name,type,data\n"); fprintf(fu, "source,guid,name,run_count,focus_count,focus_ms,last_run_utc\n"); fprintf(fb, "sid,path,last_execution_utc\n"); fprintf(fs, "position,path,last_modified_utc,format\n");
   fprintf(fa, "path,sha1,size,link_date,publisher,product,version,name,key_last_write_utc\n"); int hives = 0, bad = 0, replayed = 0; uint64_t rows = 0;
-  for (int i = 0; i < n && !STOP; i++) { hive h; memset(&h, 0, sizeof h); if (!hive_load(names[i], &h)) { bad++; continue; } hives++; replayed += h.replayed; char lab[200]; hive_name_of(names[i], lab, sizeof lab); const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i];
+  for (int i = 0; i < n && !STOP; i++) { hive h; memset(&h, 0, sizeof h); if (!hive_load(names[i], &h)) { bad++; continue; } hives++; replayed += h.replayed; char lab[200]; { static char lo[100000]; hive_name_of(long_orig(names[i], lo, sizeof lo) ? lo : names[i], lab, sizeof lab); } const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i];
     uint32_t root = r32(h.d + 0x24);
     if (!_stricmp(bn, "SYSTEM")) { uint32_t curset = 1; { uint32_t sel = hfind(&h, root, "Select"); if (sel != 0xFFFFFFFFu) hvalues(&h, sel, sel_val, &curset); } char cs[32]; snprintf(cs, sizeof cs, "ControlSet%03u", (unsigned)(curset > 0 && curset < 10 ? curset : 1));
       for (size_t t = 0; t < sizeof T_SYSTEM / sizeof T_SYSTEM[0]; t++) { char full[300]; const char *tp = T_SYSTEM[t].path; if (!strncmp(tp, "CCS\\", 4)) snprintf(full, sizeof full, "%s\\%s", cs, tp + 4); else snprintf(full, sizeof full, "%s", tp); rows += dump_path(&h, root, fo, lab, full, T_SYSTEM[t].depth); }

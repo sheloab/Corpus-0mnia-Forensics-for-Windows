@@ -15,6 +15,15 @@ int c0f_copy_stream(ntfs_vol *v, uint64_t rec, const char *stream, int usn_skip,
   memset(res, 0, sizeof *res);
   if (err && errlen) err[0] = 0;
   if (ntfs_get_stream(v, rec, stream, &s, err, errlen)) return -1;
+  /* cluster 0 belongs to $Boot (record 7). Any other file that points to it was written moments ago: NTFS has not put its real
+   * place into the MFT record on the disk yet. Reading it would store the boot sector under the name of that file. */
+  if (rec != 7 && !s.resident) {
+    size_t i;
+    for (i = 0; i < s.runs.n; i++) if (!s.runs.r[i].sparse && !s.runs.r[i].lcn) {
+      snprintf(err, errlen, "the file was written moments before the copy: its place on the disk is not recorded in the MFT yet");
+      ntfs_free_stream(&s); return COPY_NOT_ON_DISK;
+    }
+  }
   if (s.encrypted) {
     snprintf(err, errlen, "encrypted (EFS) stream: raw copy not supported, use API fallback");
     ntfs_free_stream(&s); return -1;

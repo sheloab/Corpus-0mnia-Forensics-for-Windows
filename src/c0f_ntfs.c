@@ -23,9 +23,10 @@
 #include "ntfs.h"
 #include "mft.h"
 #include "hash.h"
+#include "livemem.h"
 #include "copy.h"
 
-#define C0F_NTFS_VERSION "0.2.4"
+#define C0F_NTFS_VERSION "0.2.5"
 #define CHUNK (1u << 20)
 #define PATHMAX 32768
 
@@ -156,16 +157,23 @@ static int write_h(void *ctx, const void *buf, size_t len) {
   return !WriteFile(*(HANDLE *)ctx, buf, (DWORD)len, &put, NULL) || put != len;
 }
 
+static int WAIT_LEFT = 60;   /* seconds this run may still wait for files that Windows is writing */
 /* stream rec[:stream] -> file, hashed; then the written file is read back and compared */
 static int copy_to_file(ntfs_vol *v, uint64_t rec, const char *stream, const char *out, int usn, copy_result *res,
                         char *err, size_t errlen) {
-  WCHAR *w = longw(out); HANDLE h; char sha2[65], md52[33]; uint64_t sz2 = 0; int r;
+  WCHAR *w = longw(out); HANDLE h; char sha2[65], md52[33]; uint64_t sz2 = 0; int r, waited = 0;
   memset(res, 0, sizeof *res);
   if (!w) { snprintf(err, errlen, "out of memory"); return -1; }
   h = CreateFileW(w, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
   free(w);
   if (h == INVALID_HANDLE_VALUE) { snprintf(err, errlen, "cannot create output (error %lu)", GetLastError()); return -1; }
   r = c0f_copy_stream(v, rec, stream, usn, write_h, &h, res, err, errlen);
+  /* written moments ago: Windows records the place on the disk within seconds. Read the record again (never from the block cache),
+   * at most 20 seconds per file and 60 seconds per run; after that the file is reported as not copied. */
+  while (r == COPY_NOT_ON_DISK && waited < 20 && WAIT_LEFT > 0) {
+    Sleep(2000); waited += 2; WAIT_LEFT -= 2; v->rc_len = 0;
+    r = c0f_copy_stream(v, rec, stream, usn, write_h, &h, res, err, errlen);
+  }
   if (!FlushFileBuffers(h) && !r) { snprintf(err, errlen, "flush error %lu", GetLastError()); r = -1; }
   if (!CloseHandle(h) && !r) { snprintf(err, errlen, "close error %lu", GetLastError()); r = -1; }
   if (r) { res->sha256[0] = res->md5[0] = 0; return -1; }
@@ -174,6 +182,7 @@ static int copy_to_file(ntfs_vol *v, uint64_t rec, const char *stream, const cha
     snprintf(err, errlen, "VERIFY_FAIL output differs from source (read-back sha256 %s)", sha2);
     res->sha256[0] = res->md5[0] = 0; return -1;
   }
+  if (waited) snprintf(err, errlen, "read again after %d s: Windows was still writing this file", waited);
   return 0;
 }
 
@@ -198,6 +207,7 @@ static int build_index(ntfs_vol *v, mft_index *ix) {
   if (ix->io_errors || ix->corrupt_records || ix->links_dropped)
     fprintf(stderr, "WARNING: MFT records unreadable=%llu corrupt=%llu hardlink_names_dropped=%llu\n",
             (unsigned long long)ix->io_errors, (unsigned long long)ix->corrupt_records, (unsigned long long)ix->links_dropped);
+  v->rc_len = 0;   /* the last block of this pass can be seconds old: read each record again when its file is copied */
   return 0;
 }
 
@@ -227,7 +237,21 @@ static int cmd_copy(const char *drv, const char *path, const char *out, const ch
 }
 
 /* list file: "path" or "path|stream"; '*' as last component copies all files of that directory */
-typedef struct { const char *drv, *outdir; FILE *lg; int fails, oks, notfound; mft_index *ix; const char *dirpath; } listctx;
+typedef struct { const char *drv, *outdir; FILE *lg; int fails, oks, notfound; mft_index *ix; const char *dirpath; FILE *lp; char lp_name[PATHMAX]; } listctx;
+
+static void long_map_line(listctx *c, const char *path, const char *stream, const char *out, uint64_t size, const char *sha) {
+  char orig[PATHMAX], rel[PATHMAX]; size_t pl = strlen(c->outdir) + 1;
+  if (!c->lp) {
+    FILE *f = wfopen_u8(c->lp_name, "rb"); int exists = f != NULL; if (f) fclose(f);
+    c->lp = wfopen_u8(c->lp_name, "ab");
+    if (!c->lp) { log_line(c->lg, c->drv, path, stream, out, "FAIL", 0, 0, "", "", "copied, but long-paths.csv cannot be written: the original path is only in this log"); c->fails++; return; }
+    if (!exists) fputs("short_path,original_path,stream,bytes,sha256\n", c->lp);
+  }
+  snprintf(orig, sizeof orig, path[0] == '\\' ? "%c:%s" : "%c:\\%s", c->drv[0], path);
+  snprintf(rel, sizeof rel, "%s", strlen(out) > pl ? out + pl : out);
+  csvq(c->lp, rel); fputc(',', c->lp); csvq(c->lp, orig); fputc(',', c->lp); csvq(c->lp, stream ? stream : "");
+  fprintf(c->lp, ",%llu,%s\n", (unsigned long long)size, sha ? sha : ""); fflush(c->lp);
+}
 
 /* out-dir\<drive letter><path>[__stream]; characters Windows does not allow in names become '_'.
  * A component that Windows path normalisation would change ("." / ".." / only dots and spaces / ending in a dot
@@ -299,18 +323,48 @@ static void mkdirs_for(const char *file) {
   free(w);
 }
 
+/* A7: long original paths are stored as raw\files\<drive>\_long\<folder id>\<original name>; _long\long-paths.csv keeps the
+ * original path, stream, size and SHA-256, so the collection stays usable with Explorer, 7-Zip and browsers (260-character limit).
+ * The folder id is a hash of the original folder: files of one folder stay together (hive + .LOG1/.LOG2, logins.json + key4.db)
+ * and keep their names, which the parsers need. Only a name above RAW_NAME_MAX is cut, and it keeps its extension. */
+#define RAW_DIR_MAX 90
+#define RAW_REL_MAX 150
+#define RAW_NAME_MAX 100
+static int is_long(const listctx *c, const char *path, const char *out) {
+  const char *b = strrchr(path, '\\'); size_t dir = b ? (size_t)(b - path) : 0;
+  return dir > RAW_DIR_MAX || strlen(out) - strlen(c->outdir) - 1 > RAW_REL_MAX;
+}
+static int short_out(listctx *c, const char *path, const char *stream, char *out, size_t n) {
+  const char *base = strrchr(path, '\\'), *p, *ext; uint64_t h = 14695981039346656037ULL; char sp[RAW_NAME_MAX + 64]; size_t l, k, e;
+  base = base ? base + 1 : path;
+  for (p = path; p < base; p++) { unsigned char ch = (unsigned char)*p; if (ch == '/') ch = '\\'; if (ch >= 'A' && ch <= 'Z') ch = (unsigned char)(ch + 32); h = (h ^ ch) * 1099511628211ULL; }
+  k = (size_t)snprintf(sp, sizeof sp, "\\_long\\%012llx\\", (unsigned long long)(h & 0xFFFFFFFFFFFFULL));
+  l = strlen(base);
+  if (l <= RAW_NAME_MAX) memcpy(sp + k, base, l + 1);
+  else {
+    size_t keep; ext = strrchr(base, '.'); e = ext ? strlen(ext) : 0; if (e > 16) e = 0;
+    keep = RAW_NAME_MAX - e; while (keep && ((unsigned char)base[keep] & 0xC0) == 0x80) keep--;   /* do not cut inside a UTF-8 character */
+    memcpy(sp + k, base, keep); memcpy(sp + k + keep, base + l - e, e + 1);
+  }
+  return out_name(c->outdir, c->drv, sp, stream, out, n);
+}
+
 static void copy_one(listctx *c, uint64_t rec, const char *path, const char *stream) {
-  char *out = (char *)malloc(PATHMAX), err[400] = ""; copy_result res;
+  char *out = (char *)malloc(PATHMAX), err[400] = ""; copy_result res; int longp = 0;
   int usn = stream && !strcmp(stream, "$J");
   memset(&res, 0, sizeof res);
   if (!out) { log_line(c->lg, c->drv, path, stream, "", "FAIL", 0, 0, "", "", "out of memory"); c->fails++; return; }
-  if (out_name(c->outdir, c->drv, path, stream, out, PATHMAX) || unique_name(out, PATHMAX)) {
+  if (out_name(c->outdir, c->drv, path, stream, out, PATHMAX) || is_long(c, path, out)) longp = 1;
+  if ((longp && short_out(c, path, stream, out, PATHMAX)) || unique_name(out, PATHMAX)) {
     log_line(c->lg, c->drv, path, stream, "", "FAIL", 0, 0, "", "", "output path too long"); c->fails++; free(out); return;
   }
   mkdirs_for(out);
   if (copy_to_file(&V, rec, stream, out, usn, &res, err, sizeof err)) {
     log_line(c->lg, c->drv, path, stream, out, "FAIL", res.written, res.skipped, "", "", err); c->fails++;
-  } else { log_line(c->lg, c->drv, path, stream, out, "OK", res.written, res.skipped, res.sha256, res.md5, ""); c->oks++; }
+  } else {
+    log_line(c->lg, c->drv, path, stream, out, "OK", res.written, res.skipped, res.sha256, res.md5, err); c->oks++;
+    if (longp) long_map_line(c, path, stream, out, res.written, res.sha256);
+  }
   free(out);
 }
 
@@ -340,6 +394,7 @@ static int cmd_list(const char *drv, const char *listfile, const char *outdir, c
     log_line(lg, drv, tn, NULL, SELF_PATH, "TOOL", SELF_SIZE, 0, SELF_SHA, SELF_MD5, strcmp(SELF_SHA, "UNKNOWN") ? "" : "cannot read own program file"); }
   if (build_index(&V, &ix)) { fclose(lf); fclose(lg); return 3; }
   memset(&c, 0, sizeof c); c.drv = drv; c.outdir = outdir; c.lg = lg; c.ix = &ix;
+  snprintf(c.lp_name, sizeof c.lp_name, "%s\\%c\\_long\\long-paths.csv", outdir, drv[0]);
   while (fgets(line, sizeof line, lf)) {
     char *nl = strpbrk(line, "\r\n"), *bar, *stream = NULL, *ln = line; size_t l; uint64_t rec;
     if (!nl && !feof(lf)) { /* longer than the buffer: skip the rest of this line */
@@ -364,6 +419,7 @@ static int cmd_list(const char *drv, const char *listfile, const char *outdir, c
     if (rec == (uint64_t)-1) { log_line(lg, drv, ln, stream, "", "NOT_FOUND", 0, 0, "", "", "path not found"); c.notfound++; continue; }
     copy_one(&c, rec, ln, stream);
   }
+  if (c.lp) fclose(c.lp);
   fclose(lf); fclose(lg); mft_index_free(&ix);
   /* NOT_FOUND is not a failure (artifacts are optional per system) but always reported */
   printf("copied=%d failed=%d not_found=%d\n", c.oks, c.fails, c.notfound);
@@ -431,11 +487,12 @@ int wmain(int argc, wchar_t **wargv) {
   int rc;
   char **argv = utf8_argv(argc, wargv);
   if (!argv || argc < 3) {
-    fprintf(stderr, "c0f-ntfs %s - raw read-only NTFS copier\nusage: c0f-ntfs info|copy|list|mft|usn X: ...\n", C0F_NTFS_VERSION);
+    fprintf(stderr, "c0f-ntfs %s - raw read-only NTFS copier\nusage: c0f-ntfs info|copy|list|mft|usn X: ...\n       c0f-ntfs memscan|handles|kernel <output folder>\n", C0F_NTFS_VERSION);
     return 2;
   }
   self_id();
   printf("tool=c0f-ntfs version=%s sha256=%s md5=%s exe=%s\n", C0F_NTFS_VERSION, SELF_SHA, SELF_MD5, SELF_PATH);
+  if (!strcmp(argv[1], "memscan") || !strcmp(argv[1], "handles") || !strcmp(argv[1], "kernel")) livemem_cmd(argv[1], argv[2]);   /* no volume needed */
   if (open_volume(argv[2])) return 3;
   if (!strcmp(argv[1], "info")) rc = cmd_info();
   else if (!strcmp(argv[1], "copy") && argc >= 5) rc = cmd_copy(argv[2], argv[3], argv[4], argc > 5 ? argv[5] : NULL);

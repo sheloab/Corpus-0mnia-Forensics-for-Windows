@@ -19,6 +19,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "hash.h"
+#include "iphlp2.h"
 
 #define C0F_VERSION "0.4.0"
 #define OFFICIAL_KEY "RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p"
@@ -33,7 +34,7 @@ static char HELPER[PM], Z7[PM], MINISIGN[PM];
 static int OPT_NORAM, RAM_OK, NOADMIN;
 static char RAMTOOL[PM];
 static int OPT_YES, OPT_DRY, OPT_KEEPWORK, OPT_NOARC, IS64;
-static int OPT_UNATT, OPT_VERIFY, OPT_CTRIMG, OPT_DBFOR;
+static int OPT_UNATT, OPT_VERIFY, OPT_CTRIMG, OPT_DBFOR, OPT_TEMP = 1;
 static int N_OK, N_EMPTY, N_NOTFOUND, N_FAIL, N_PART, N_SKIPITEM;
 static FILE *ITEMS, *FAILS, *LOGF;
 static char HTMLNAME[512];
@@ -280,18 +281,6 @@ static void live_system(void) {
   if (GlobalMemoryStatusEx(&ms)) fprintf(f, "physical_memory_bytes,%llu\n", (unsigned long long)ms.ullTotalPhys);
   fprintf(f, "system_drive,%s\n", DRV); fclose(f); item("LIVE-SYS", "system facts (OS, host, time, memory)", "OK", "system.csv");
 }
-static void live_processes(void) {
-  FILE *f = csvopen("processes.csv", "pid,parent_pid,threads,exe_name,image_path,sha256"); if (!f) { item("LIVE-PROC", "process list", "FAILED", "cannot write"); return; }
-  HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (s == INVALID_HANDLE_VALUE) { fclose(f); item("LIVE-PROC", "process list", "FAILED", "snapshot failed"); return; }
-  typedef BOOL (WINAPI *qf_t)(HANDLE, DWORD, LPWSTR, PDWORD); qf_t q = (qf_t)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "QueryFullProcessImageNameW");
-  PROCESSENTRY32W pe; pe.dwSize = sizeof pe; int n = 0; char nm[PM], pth[PM];
-  if (Process32FirstW(s, &pe)) do {
-    pth[0] = 0; if (q) { HANDLE h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, FALSE, pe.th32ProcessID); if (h) { wchar_t wp[PM]; DWORD l = PM; if (q(h, 0, wp, &l)) w2u(wp, pth, sizeof pth); CloseHandle(h); } }
-    w2u(pe.szExeFile, nm, sizeof nm); fprintf(f, "%lu,%lu,%lu,", (unsigned long)pe.th32ProcessID, (unsigned long)pe.th32ParentProcessID, (unsigned long)pe.cntThreads); csvq(f, nm); fputc(',', f); csvq(f, pth); fputc(',', f);
-    { char sh[65] = "", md[33]; uint64_t sz = 0; if (pth[0] && file_hash(pth, sh, md, &sz) != 0) sh[0] = 0; fputs(sh, f); } fputc('\n', f); n++;
-  } while (Process32NextW(s, &pe));
-  CloseHandle(s); fclose(f); char d[64]; snprintf(d, sizeof d, "processes.csv, %d processes", n); item("LIVE-PROC", "process list", n ? "OK" : "EMPTY", d);
-}
 /* The service control manager is asked over RPC with no time limit. On one Windows 11 machine a call never returned right
    after the RAM driver was unloaded and the whole collection stood still. So the work runs in a helper thread: if it does not
    answer in 120 s it is retried once (only while nothing has been written yet), otherwise it is reported as TIMEOUT and the
@@ -331,36 +320,49 @@ static void live_services(void) {
   svc_report("TIMEOUT", "the service control manager did not answer within 120 s (a Windows call without a time limit); the rest of the collection continued");
 }
 static void ip4(DWORD a, char *o) { snprintf(o, 20, "%u.%u.%u.%u", (unsigned)(a & 255), (unsigned)((a >> 8) & 255), (unsigned)((a >> 16) & 255), (unsigned)(a >> 24)); }
+/* IPv6 address in the short form of RFC 5952; a link-local address gets its interface number (%n) */
+static void ip6(const BYTE *a, DWORD scope, char *o, size_t cap) {
+  unsigned w[8]; int bs = -1, bl = 1; for (int i = 0; i < 8; i++) w[i] = ((unsigned)a[2 * i] << 8) | a[2 * i + 1];
+  for (int i = 0; i < 8; ) { int j = i; while (j < 8 && !w[j]) j++; if (j - i > bl) { bs = i; bl = j - i; } i = j > i ? j : i + 1; }
+  size_t n = 0; o[0] = 0;
+  for (int i = 0; i < 8 && n + 8 < cap; i++) { if (i == bs) { n += (size_t)snprintf(o + n, cap - n, "::"); i += bl - 1; continue; } n += (size_t)snprintf(o + n, cap - n, "%s%x", (i && i != bs + (bs >= 0 ? bl : 0)) ? ":" : "", w[i]); }
+  if (scope && n + 12 < cap) snprintf(o + n, cap - n, "%%%lu", (unsigned long)scope);
+}
+typedef struct { BYTE la[16]; DWORD lscope, lport; BYTE ra[16]; DWORD rscope, rport, state, pid; } tcp6row;   /* MIB_TCP6ROW_OWNER_PID */
+typedef struct { BYTE la[16]; DWORD lscope, lport, pid; } udp6row;                                            /* MIB_UDP6ROW_OWNER_PID */
+#define PORT16(p) ((unsigned)((((p) & 255) << 8) | (((p) >> 8) & 255)))
+/* the table can grow between the size question and the read: ask again */
+static void *net_table(DWORD (WINAPI *fn)(PVOID, PDWORD, BOOL, ULONG, int, ULONG), ULONG af, int cls, DWORD *err) {
+  DWORD sz = 0; *err = fn(NULL, &sz, TRUE, af, cls, 0); if (*err != ERROR_INSUFFICIENT_BUFFER && *err != NO_ERROR) return NULL;
+  for (int k = 0; k < 5; k++) { sz += 8192; void *t = calloc(1, sz); if (!t) { *err = ERROR_NOT_ENOUGH_MEMORY; return NULL; } *err = fn(t, &sz, TRUE, af, cls, 0); if (*err == NO_ERROR) return t; free(t); if (*err != ERROR_INSUFFICIENT_BUFFER) return NULL; }
+  return NULL;
+}
 static void live_network(void) {
   HMODULE m = LoadLibraryA("iphlpapi.dll"); if (!m) { item("LIVE-NET", "network connections", "FAILED", "iphlpapi missing"); return; }
   typedef DWORD (WINAPI *get_t)(PVOID, PDWORD, BOOL, ULONG, int, ULONG); get_t gt = (get_t)(void *)GetProcAddress(m, "GetExtendedTcpTable"), gu = (get_t)(void *)GetProcAddress(m, "GetExtendedUdpTable");
   static const char *tst[] = { "", "closed", "listen", "syn_sent", "syn_rcvd", "established", "fin_wait1", "fin_wait2", "close_wait", "closing", "last_ack", "time_wait", "delete_tcb" };
-  int n = 0; char a[24], b[24];
+  int n = 0, n6 = 0, nu6 = 0; char a[24], b[24], a6[64], b6[64]; DWORD e6 = 0, eu6 = 0;
   FILE *f = csvopen("tcp.csv", "local_address,local_port,remote_address,remote_port,state,pid");
   if (f && gt) { DWORD sz = 0; gt(NULL, &sz, TRUE, 2, 5, 0); MIB_TCPTABLE_OWNER_PID *t = (MIB_TCPTABLE_OWNER_PID *)malloc(sz + 4096);
     if (t && gt(t, &sz, TRUE, 2, 5, 0) == NO_ERROR) for (DWORD i = 0; i < t->dwNumEntries; i++, n++) { MIB_TCPROW_OWNER_PID *r = &t->table[i]; ip4(r->dwLocalAddr, a); ip4(r->dwRemoteAddr, b);
       fprintf(f, "%s,%u,%s,%u,%s,%lu\n", a, (unsigned)(((r->dwLocalPort & 255) << 8) | ((r->dwLocalPort >> 8) & 255)), b, (unsigned)(((r->dwRemotePort & 255) << 8) | ((r->dwRemotePort >> 8) & 255)), r->dwState < 13 ? tst[r->dwState] : "?", (unsigned long)r->dwOwningPid); }
     free(t); }
+  if (f && gt) { DWORD *t = (DWORD *)net_table(gt, 23, 5, &e6);   /* 23 = AF_INET6 */
+    if (t) { tcp6row *r = (tcp6row *)(t + 1); for (DWORD i = 0; i < t[0]; i++, r++, n6++) { ip6(r->la, r->lscope, a6, sizeof a6); ip6(r->ra, r->rscope, b6, sizeof b6);
+      fprintf(f, "%s,%u,%s,%u,%s,%lu\n", a6, PORT16(r->lport), b6, PORT16(r->rport), r->state < 13 ? tst[r->state] : "?", (unsigned long)r->pid); } free(t); } }
   if (f) fclose(f);
   FILE *g = csvopen("udp.csv", "local_address,local_port,pid"); int nu = 0;
   if (g && gu) { DWORD sz = 0; gu(NULL, &sz, TRUE, 2, 1, 0); MIB_UDPTABLE_OWNER_PID *t = (MIB_UDPTABLE_OWNER_PID *)malloc(sz + 4096);
     if (t && gu(t, &sz, TRUE, 2, 1, 0) == NO_ERROR) for (DWORD i = 0; i < t->dwNumEntries; i++, nu++) { MIB_UDPROW_OWNER_PID *r = &t->table[i]; ip4(r->dwLocalAddr, a);
       fprintf(g, "%s,%u,%lu\n", a, (unsigned)(((r->dwLocalPort & 255) << 8) | ((r->dwLocalPort >> 8) & 255)), (unsigned long)r->dwOwningPid); }
     free(t); }
+  if (g && gu) { DWORD *t = (DWORD *)net_table(gu, 23, 1, &eu6);
+    if (t) { udp6row *r = (udp6row *)(t + 1); for (DWORD i = 0; i < t[0]; i++, r++, nu6++) { ip6(r->la, r->lscope, a6, sizeof a6); fprintf(g, "%s,%u,%lu\n", a6, PORT16(r->lport), (unsigned long)r->pid); } free(t); } }
   if (g) fclose(g);
-  FreeLibrary(m); char d[96]; snprintf(d, sizeof d, "tcp.csv %d rows, udp.csv %d rows (IPv4)", n, nu); item("LIVE-NET", "network connections with owning process (IPv4)", (n + nu) ? "OK" : "EMPTY", d);
+  FreeLibrary(m); char d[200]; snprintf(d, sizeof d, "tcp.csv %d rows IPv4 + %d IPv6, udp.csv %d rows IPv4 + %d IPv6", n, n6, nu, nu6);
+  if (e6 || eu6) snprintf(d + strlen(d), sizeof d - strlen(d), "; IPv6 table not readable (Windows error tcp %lu, udp %lu)", (unsigned long)e6, (unsigned long)eu6);
+  item("LIVE-NET", "network connections with owning process (IPv4 and IPv6)", (n + nu + n6 + nu6) ? "OK" : "EMPTY", d);
 }
-static void live_drives(void) {
-  FILE *f = csvopen("drives.csv", "drive,type,filesystem,label,total_bytes,free_bytes"); if (!f) { item("LIVE-DRV", "drives", "FAILED", "cannot write"); return; }
-  DWORD mask = GetLogicalDrives(); int n = 0; static const char *tn[] = { "unknown", "no_root", "removable", "fixed", "network", "cdrom", "ramdisk" };
-  for (int i = 0; i < 26; i++) if (mask & (1u << i)) { wchar_t root[8]; _snwprintf(root, 8, L"%lc:\\", L'A' + i); UINT ty = GetDriveTypeW(root); wchar_t lab[128] = L"", fsn[64] = L""; char l8[256], f8[128];
-    if (ty == DRIVE_FIXED || ty == DRIVE_REMOVABLE || ty == DRIVE_REMOTE) { GetVolumeInformationW(root, lab, 128, NULL, NULL, NULL, fsn, 64); }
-    w2u(lab, l8, sizeof l8); w2u(fsn, f8, sizeof f8);
-    ULARGE_INTEGER fr, tot, tf; tot.QuadPart = fr.QuadPart = 0; if (ty == DRIVE_FIXED || ty == DRIVE_REMOVABLE) GetDiskFreeSpaceExW(root, &fr, &tot, &tf);
-    fprintf(f, "%c:,%s,%s,", 'A' + i, ty < 7 ? tn[ty] : "?", f8); csvq(f, l8); fprintf(f, ",%llu,%llu\n", (unsigned long long)tot.QuadPart, (unsigned long long)fr.QuadPart); n++; }
-  fclose(f); char d[48]; snprintf(d, sizeof d, "drives.csv, %d drives", n); item("LIVE-DRV", "drives and file systems", n ? "OK" : "EMPTY", d);
-}
-
 #include "evtx.inc"
 #include "prefetch.inc"
 #include "live2.inc"
@@ -368,6 +370,9 @@ static void live_drives(void) {
 #include "hive.inc"
 #include "bkeys.inc"
 #include "analysis.inc"
+#include "visib.inc"
+#include "drives.inc"
+#include "state.inc"
 #include "report.inc"
 /* ---------------------------------------------------------------- hashes.csv and tools-used.csv over everything collected */
 static FILE *HASHF; static int NHASH; static char WORKROOT[PM]; static char HASHES_SHA[65];
@@ -463,6 +468,7 @@ static void log_runinfo(void) {
 }
 
 int wmain(int argc, wchar_t **wa) {
+  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);   /* no "There is no disk in the drive" window: an empty card reader must not stop the collection; helper programs inherit this */
   int i; char outopt[PM] = "";
   for (i = 1; i < argc; i++) { char a[PM]; w2u(wa[i], a, sizeof a);
     if (!strcmp(a, "--unattended")) { OPT_UNATT = 1; if (i + 1 < argc) { char nx[PM]; w2u(wa[i + 1], nx, sizeof nx); if (strncmp(nx, "--", 2) != 0) { snprintf(CONFFILE, sizeof CONFFILE, "%s", nx); i++; } } }
@@ -563,10 +569,15 @@ int wmain(int argc, wchar_t **wa) {
   else item("MEM-RAM", "RAM image (WinPmem)", "SKIPPED", OPT_NORAM ? "answer N: the memory dump was skipped by the operator" : "winpmem is not in this kit");
 #define DO(id, text, call) do { if (STOP) item(id, text, "SKIPPED", "stopped by the operator (Ctrl+C) before this step"); else { step(text); call; step(NULL); } } while (0)
   DO("LIVE-SYS", "System facts", live_system()); DO("LIVE-PROC", "Processes (with hashes)", live_processes()); DO("LIVE-NET", "Network connections", live_network()); DO("LIVE-AUDIT", "Audit policy", live_audit()); DO("LIVE-SMB", "SMB sessions, open files, shares, permissions", live_smb());
-  DO("LIVE-EVT", "Newest events", live_events()); DO("LIVE-MOD", "Loaded modules", live_modules()); DO("LIVE-NET2", "Adapters, routes, DNS cache, logon sessions", live_network2()); DO("LIVE-SVC", "Services and drivers", live_services()); DO("LIVE-DRV", "Drives", live_drives()); DO("LIVE-ACC", "Accounts and groups", live_accounts());
-  DO("LIVE-REG", "Live registry", live_registry()); DO("LIVE-PROG", "Installed programs", live_programs()); DO("LIVE-ENV", "Environment", live_env()); DO("LIVE-TIME", "Time evidence", live_time()); DO("LIVE-CTR", "Containers", live_containers()); DO("LIVE-DB", "Database live queries", live_db());
+  DO("LIVE-EVT", "Newest events", live_events()); DO("LIVE-MOD", "Loaded modules", live_modules()); DO("LIVE-INJ", "Injected code and changed libraries in memory", live_helper("LIVE-INJ", "injected code, hidden program images and changed system libraries in memory", "memscan", 1800));
+  DO("LIVE-HND", "Open handles", live_helper("LIVE-HND", "open handles of every process, named pipes", "handles", 900)); DO("LIVE-KRN", "Kernel modules", live_helper("LIVE-KRN", "loaded kernel modules and kernel trust state", "kernel", 120)); DO("LIVE-NET2", "Adapters, routes, DNS cache, logon sessions", live_network2()); DO("LIVE-SVC", "Services and drivers", live_services()); DO("LIVE-DRV", "Drives", live_drives()); DO("LIVE-ACC", "Accounts and groups", live_accounts());
+  DO("LIVE-REG", "Live registry", live_registry()); DO("LIVE-PROG", "Installed programs", live_programs());
+  DO("LIVE-TASK", "Scheduled tasks", com_item("LIVE-TASK", "scheduled tasks as a table, with a check against the registry", q_tasks, 300)); DO("LIVE-WMI", "WMI event subscriptions", com_item("LIVE-WMI", "WMI event subscriptions (filters, consumers, bindings)", q_wmisubs, 180));
+  DO("LIVE-FIX", "Installed updates", com_item("LIVE-FIX", "installed Windows updates (hotfixes)", q_hotfix, 300)); DO("LIVE-BDE", "BitLocker", com_item("LIVE-BDE", "BitLocker status of every volume", q_bitlocker, 120));
+  DO("LIVE-DEF", "Defender status", com_item("LIVE-DEF", "Microsoft Defender status, detections, threats; registered antivirus products", q_defender, 180)); DO("LIVE-RP", "Restore points", com_item("LIVE-RP", "system restore points and shadow copies", q_restore, 180));
+  DO("LIVE-ENV", "Environment", live_env()); DO("LIVE-TIME", "Time evidence", live_time()); DO("LIVE-CTR", "Containers", live_containers()); DO("LIVE-DB", "Database live queries", live_db());
   write_catalog(); write_os_profile();
-  DO("RAW-FILES", "Raw file copy", cat_collect()); DO("PARSE-EVTX", "Reading the event logs", parse_evtx_all()); DO("PARSE-PF", "Reading Prefetch", parse_prefetch_all()); DO("PARSE-REG", "Reading the registry hives", parse_registry_all()); DO("PARSE-BKEYS", "Browser keys", parse_browser_keys());
+  DO("RAW-FILES", "Raw file copy", cat_collect()); DO("PARSE-EVTX", "Reading the event logs", parse_evtx_all()); DO("PARSE-PF", "Reading Prefetch", parse_prefetch_all()); DO("PARSE-REG", "Reading the registry hives", parse_registry_all()); DO("PARSE-DRV", "Drives connected in the past", parse_drives()); DO("PARSE-BKEYS", "Browser keys", parse_browser_keys());
   RUN_GUARD = 1;
   if (STOP) { item("RAW-MFT", "$MFT copy, mft.csv, bodyfile", "SKIPPED", "stopped by the operator (Ctrl+C) before this step"); item("RAW-USN", "USN change journal", "SKIPPED", "stopped by the operator (Ctrl+C) before this step"); }
   else { char od[PM], cmd[4 * PM], oc[PM], det[160]; DWORD rc = 1; int r;
@@ -577,6 +588,8 @@ int wmain(int argc, wchar_t **wa) {
     snprintf(od, sizeof od, "%s\\raw\\usn", WORK); dir_make(od); snprintf(b, sizeof b, "%s\\C_UsnJrnl.J", od); snprintf(oc, sizeof oc, "%s\\raw\\usn.console.txt", WORK); snprintf(cmd, sizeof cmd, "\"%s\" usn %s \"%s\"", HELPER, DRV, b); step("USN change journal"); watch_file(b, 0); r = run(cmd, oc, NULL, ITEM_LIMIT_SEC, &rc); step(NULL);
     snprintf(det, sizeof det, "$Extend\\$UsnJrnl:$J; c0f-ntfs exit %lu", (unsigned long)rc); item("RAW-USN", "USN change journal", r < 0 ? "FAILED" : r == 2 ? "PARTIAL" : r == 1 ? "TIMEOUT" : rc == 0 ? "OK" : "FAILED", r == 2 ? "NO_SPACE: stopped at the free space floor, the copy is incomplete" : det); } }
   RUN_GUARD = 0;
+  /* after the $MFT copy: reading files can change their access time, and the copy keeps the times from before */
+  DO("PARSE-RECYCLE", "Reading the Recycle Bin records", parse_recycle()); DO("PARSE-SIGN", "Checking digital signatures", live_signatures()); DO("PARSE-UFILES", "User files: hashes and download source", user_files());
   DO("PARSE-ANTIFOR", "Anti-forensics checks", analyze_all());
   int stopped = STOP; if (stopped) say("The collection was stopped by the operator (Ctrl+C). The report and the archive of what was collected are made now."); STOP = 0;   /* a second Ctrl+C asks again */
   if (LOWSPACE) say("WARNING: low disk space: some large items were skipped or are incomplete (see items.csv, NO_SPACE). Run C0F again with an output folder that has more space.");

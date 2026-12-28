@@ -45,6 +45,9 @@ static const cat_t CAT[] = {
   { "RAW-SRUM", "SRUM database", "W10", K_FILE, "\\Windows\\System32\\sru\\SRUDB.dat", 0, 0 },
   { "RAW-SRUM", 0, "W10", K_FILE, "\\Windows\\System32\\sru\\SRU.log", 0, 0 },
   { "RAW-EXEC", "Amcache helpers, RecentFileCache, PCA program compatibility records, Timeline", "W10", K_DIRR, "\\Windows\\appcompat\\Programs", L"*", 0 },
+  { "RAW-EXEC", 0, "W10", K_BLIND, "\\System Volume Information\\Syscache.hve", 0, 0 },
+  { "RAW-EXEC", 0, "W10", K_BLIND, "\\System Volume Information\\Syscache.hve.LOG1", 0, 0 },
+  { "RAW-EXEC", 0, "W10", K_BLIND, "\\System Volume Information\\Syscache.hve.LOG2", 0, 0 },
   { "RAW-EXEC", 0, "W10", K_DIRR, "\\Windows\\appcompat\\pca", L"*", 0 },
   { "RAW-EXEC", 0, "W10", K_UDIRR, UL "ConnectedDevicesPlatform", L"*.db", 0 },
   { "RAW-LNK", "recent files: LNK, Jump Lists (Automatic/Custom Destinations), Office recent", "W10", K_UDIRR, UP "Recent", L"*", 0 },
@@ -68,9 +71,7 @@ static const cat_t CAT[] = {
   /* W04 network, W15 USB, W16 remote */
   { "RAW-ETC", "drivers\\etc (hosts, services, networks, protocol, lmhosts)", "W04", K_DIR, "\\Windows\\System32\\drivers\\etc", L"*", 0 },
   { "RAW-WLAN", "Wi-Fi profiles", "W04", K_DIRR, "\\ProgramData\\Microsoft\\Wlansvc\\Profiles", L"*", 0 },
-  { "RAW-USB", "device installation logs (setupapi)", "W15", K_FILE, "\\Windows\\INF\\setupapi.dev.log", 0, 0 },
-  { "RAW-USB", 0, "W15", K_FILE, "\\Windows\\INF\\setupapi.app.log", 0, 0 },
-  { "RAW-USB", 0, "W15", K_FILE, "\\Windows\\INF\\setupapi.setup.log", 0, 0 },
+  { "RAW-USB", "device installation logs (setupapi), also the older rotated ones", "W15", K_DIR, "\\Windows\\INF", L"setupapi*.log", 0 },
   { "RAW-USB", 0, "W15", K_FILE, "\\Windows\\setupapi.log", 0, 0 },
   { "RAW-RDP", "RDP client cache and saved connections", "W16", K_UDIRR, UL "Microsoft\\Terminal Server Client\\Cache", L"*", 0 },
   { "RAW-RDP", 0, "W16", K_UFILE, "Documents\\Default.rdp", 0, 0 },
@@ -94,7 +95,248 @@ static const cat_t CAT[] = {
   { "RAW-CRED", 0, "W12", K_UDIRR, UL "Microsoft\\Vault", L"*", 0 },
   { "RAW-CRED", 0, "W12", K_DIRR, "\\Windows\\System32\\Microsoft\\Protect", L"*", 0 },
   /* W14 security products */
-  { "RAW-DEFENDER", "Microsoft Defender support logs", "W14", K_DIRR, "\\ProgramData\\Microsoft\\Windows Defender\\Support", L"*", 0 },
+  { "RAW-DEFENDER", "Microsoft Defender: support logs, detection history, quarantine (stored encrypted by Defender)", "W14", K_DIRR, "\\ProgramData\\Microsoft\\Windows Defender\\Support", L"*", 0 },
+  { "RAW-DEFENDER", 0, "W14", K_DIRR, "\\ProgramData\\Microsoft\\Windows Defender\\Scans\\History", L"*", 0 },
+  { "RAW-DEFENDER", 0, "W14", K_DIRR, "\\ProgramData\\Microsoft\\Windows Defender\\Quarantine", L"*", 0 },
+  { "RAW-DEFENDER", 0, "W14", K_DIRR, "\\ProgramData\\Microsoft\\Microsoft AntiMalware\\Support", L"*", 0 },
+  { "RAW-DEFENDER", 0, "W14", K_FILE, "\\Windows\\Temp\\MpCmdRun.log", 0, 0 },
+  { "RAW-DEFENDER", 0, "W14", K_FILE, "\\Windows\\Debug\\msert.log", 0, 0 },
+  { "RAW-AV", "logs, reports and quarantine of third-party antivirus and EDR products", "W14", K_DIRR, "\\ProgramData\\Symantec\\Symantec Endpoint Protection\\*\\Data\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Symantec\\Symantec Endpoint Protection\\*\\Data\\Quarantine", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_UDIRR, "AppData\\Local\\Symantec\\Symantec Endpoint Protection\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\McAfee\\Endpoint Security\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\McAfee\\Endpoint Security\\Logs_Old", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\McAfee\\DesktopProtection", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\McAfee\\VirusScan", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\McAfee\\Agent\\AgentEvents", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\McAfee\\Agent\\logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Sophos\\*\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Sophos\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Trend Micro", L"*.log", 0 },
+  { "RAW-AV", 0, "W14", K_DIR, "\\Program Files*\\Trend Micro\\Security Agent\\Report", L"*.log", 0 },
+  { "RAW-AV", 0, "W14", K_DIR, "\\Program Files*\\Trend Micro\\Security Agent\\ConnLog", L"*.log", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\ESET\\ESET Security\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\ESET\\ESET NOD32 Antivirus\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\ESET\\RemoteAdministrator\\Agent\\EraAgentApplicationData\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_UDIRR, "AppData\\Local\\ESET\\ESET Security\\Quarantine", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Bitdefender\\Endpoint Security\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Bitdefender\\Desktop\\Profiles\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Malwarebytes\\MBAMService\\logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Malwarebytes\\MBAMService\\ScanResults", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Malwarebytes\\Malwarebytes Anti-Malware\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_UDIRR, "AppData\\Roaming\\Malwarebytes\\Malwarebytes Anti-Malware\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Avast Software\\Avast\\Log", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Avast Software\\Persistent Data\\Avast\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_FILE, "\\ProgramData\\Avast Software\\Avast\\Chest\\index.xml", 0, 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\AVG\\Antivirus\\log", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\AVG\\Antivirus\\report", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\AVG\\Persistent Data\\Antivirus\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Avira\\Antivirus\\LOGFILES", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Avira\\Security\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\F-Secure\\Log", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\F-Secure\\Antivirus\\ScheduledScanReports", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Cylance\\Desktop", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Cylance\\Optics\\Log", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\Sentinel\\logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\Windows\\System32\\drivers\\CrowdStrike\\Quarantine", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\crs1\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\apv2\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\crb1\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIR, "\\Program Files\\Elastic\\Endpoint\\state\\log", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\HitmanPro\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\HitmanPro.Alert\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIR, "\\ProgramData\\Emsisoft\\Reports", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_FILE, "\\ProgramData\\WRData\\WRLog.log", 0, 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\VIPRE Business Agent\\Logs", L"*", 0 },
+  { "RAW-AV", 0, "W14", K_DIRR, "\\ProgramData\\TotalAV\\logs", L"*", 0 },
+  { "RAW-REMOTE", "remote access tools: AnyDesk, TeamViewer, ScreenConnect, RustDesk, Splashtop, LogMeIn, MeshAgent, UltraViewer, Supremo, Radmin, VNC, Atera, Kaseya and others", "W04", K_UDIR, "AppData\\Roaming\\AnyDesk", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_UDIR, "AppData\\Roaming\\AnyDesk\\chat", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\ProgramData\\AnyDesk", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\Windows\\SysWOW64\\config\\systemprofile\\AppData\\Roaming\\AnyDesk", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\Program Files*\\TeamViewer", L"Connections*.txt", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\Program Files*\\TeamViewer", L"TeamViewer*_Logfile*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_UDIR, "AppData\\Roaming\\TeamViewer", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_UDIRR, "AppData\\Roaming\\TeamViewer\\MRU", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\Program Files*\\ScreenConnect\\App_Data", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\ProgramData\\ScreenConnect Client*", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_UDIRR, "AppData\\Roaming\\RustDesk\\log", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_UDIRR, "AppData\\Roaming\\RustDesk\\config", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\Program Files*\\Splashtop\\Splashtop Remote\\Server\\log", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\ProgramData\\Splashtop\\Temp\\log", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\ProgramData\\LogMeIn\\Logs", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_UDIRR, "AppData\\Local\\Temp\\LogMeInLogs", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\Program Files\\Mesh Agent", L"*.msh", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\Program Files\\Mesh Agent", L"*.log", 0 },
+  { "RAW-REMOTE", 0, "W04", K_UDIRR, "AppData\\Roaming\\UltraViewer", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\Program Files*\\UltraViewer", L"*log*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\ProgramData\\SupremoRemoteDesktop", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\Windows\\SysWOW64\\rserver30", L"*.htm", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\Windows\\System32\\rserver30", L"*.htm", 0 },
+  { "RAW-REMOTE", 0, "W04", K_UDIR, "AppData\\Local\\RealVNC", L"*.log", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\ProgramData\\RealVNC-Service", L"*.log", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\ProgramData\\TightVNC\\Server\\Logs", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\ProgramData\\Ammyy", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\Program Files*\\ATERA Networks\\AteraAgent", L"*.txt", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\Program Files*\\ATERA Networks\\AteraAgent", L"*.ini", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\Windows\\Action1\\logs", L"*.log", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\ProgramData\\DWAgent*", L"*.log*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\ProgramData\\Kaseya\\Log", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_UDIRR, "AppData\\Local\\Kaseya\\Log", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\Program Files\\Level", L"*.log", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIR, "\\Program Files*\\Remote Utilities - Host\\Logs", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\ProgramData\\Remote Utilities", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\ProgramData\\Remote Manipulator System", L"*", 0 },
+  { "RAW-REMOTE", 0, "W04", K_DIRR, "\\ProgramData\\ZohoMeeting", L"*.log", 0 },
+  { "RAW-REMOTE", 0, "W04", K_UDIRR, "AppData\\Local\\ZohoMeeting", L"*.log", 0 },
+  { "RAW-REMOTE", 0, "W04", K_UDIR, "AppData\\Roaming\\mRemoteNG", L"*", 0 },
+  { "RAW-TRANSFER", "file transfer tools: rclone, WinSCP, FileZilla (settings can hold stored logins)", "W04", K_UFILE, ".rclone.conf", 0, 0 },
+  { "RAW-TRANSFER", 0, "W04", K_UFILE, ".config\\rclone\\rclone.conf", 0, 0 },
+  { "RAW-TRANSFER", 0, "W04", K_UFILE, "AppData\\Roaming\\rclone\\rclone.conf", 0, 0 },
+  { "RAW-TRANSFER", 0, "W04", K_UFILE, "AppData\\Local\\rclone\\rclone.conf", 0, 0 },
+  { "RAW-TRANSFER", 0, "W04", K_FILE, "\\Windows\\rclone.conf", 0, 0 },
+  { "RAW-TRANSFER", 0, "W04", K_FILE, "\\Windows\\System32\\rclone.conf", 0, 0 },
+  { "RAW-TRANSFER", 0, "W04", K_UFILE, "AppData\\Roaming\\WinSCP.ini", 0, 0 },
+  { "RAW-TRANSFER", 0, "W04", K_UFILE, "AppData\\Roaming\\WinSCP\\WinSCP.ini", 0, 0 },
+  { "RAW-TRANSFER", 0, "W04", K_DIR, "\\Program Files*\\WinSCP", L"WinSCP.ini", 0 },
+  { "RAW-TRANSFER", 0, "W04", K_UDIRR, "Downloads", L"WinSCP.ini", 0 },
+  { "RAW-TRANSFER", 0, "W04", K_UDIRR, "Downloads", L"rclone*.conf", 0 },
+  { "RAW-TRANSFER", 0, "W04", K_UDIRR, "Desktop", L"rclone*.conf", 0 },
+  { "RAW-TRANSFER", 0, "W04", K_UDIR, "AppData\\Roaming\\FileZilla", L"*.xml*", 0 },
+  { "RAW-TRANSFER", 0, "W04", K_UDIR, "AppData\\Roaming\\FileZilla", L"*.sqlite3*", 0 },
+  { "RAW-TRANSFER", 0, "W04", K_UDIR, "AppData\\Roaming\\FileZilla Server", L"*.xml*", 0 },
+  { "RAW-TRANSFER", 0, "W04", K_DIR, "\\Program Files*\\FileZilla Server\\Logs", L"*", 0 },
+  { "RAW-TRANSFER", 0, "W04", K_DIRR, "\\ProgramData\\filezilla-server", L"*", 0 },
+  { "RAW-PSTRANS", "PowerShell transcripts (Documents of every user and the folder set by policy)", "W13", K_UDIRR, "Documents", L"PowerShell_transcript*", 0 },
+  { "RAW-PSTRANS", 0, "W13", K_UDIRR, "OneDrive\\Documents", L"PowerShell_transcript*", 0 },
+  { "RAW-PSTRANS", 0, "W13", K_FILE, "\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.config.json", 0, 0 },
+  { "RAW-RECYCLE", "Recycle Bin records ($I files, INFO2) of every fixed drive; the deleted content itself is not copied", "W09", K_DIRR, "\\RECYCLER", L"INFO2", 0 },
+  { "RAW-BITS", "BITS transfer database (background downloads)", "W04", K_DIR, "\\ProgramData\\Microsoft\\Network\\Downloader", L"*", 0 },
+  { "RAW-WER", "Windows Error Reporting and program crash dumps", "W10", K_DIRR, "\\ProgramData\\Microsoft\\Windows\\WER", L"*", 0 },
+  { "RAW-WER", 0, "W10", K_UDIRR, "AppData\\Local\\Microsoft\\Windows\\WER", L"*", 0 },
+  { "RAW-WER", 0, "W10", K_UDIR, "AppData\\Local\\CrashDumps", L"*", 0 },
+  { "RAW-CHAT", "chat programs: Teams, Slack, Discord, Telegram, WhatsApp, Signal, Skype, Viber, Zoom, Session, mIRC, HexChat (databases, logs and settings; session data can give access to the account)", "W11", K_UDIRR, "AppData\\Roaming\\Microsoft\\Teams\\IndexedDB", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Microsoft\\Teams\\Local Storage\\leveldb", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Microsoft\\Teams\\Cache", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UFILE, "AppData\\Roaming\\Microsoft\\Teams\\desktop-config.json", 0, 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIR, "AppData\\Roaming\\Microsoft\\Teams", L"*.txt", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Local\\Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\Logs", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Local\\Packages\\MicrosoftTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\Logs", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Local\\Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\\WV2Profile_tfw\\IndexedDB", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Local\\Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\\WV2Profile_tfw\\Local Storage\\leveldb", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Slack\\IndexedDB", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Slack\\Local Storage\\leveldb", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Slack\\logs", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Slack\\Cache", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Slack\\storage", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\discord\\Cache", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\discord\\Local Storage\\leveldb", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIR, "AppData\\Roaming\\Telegram Desktop", L"*.txt", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIR, "AppData\\Roaming\\Telegram Desktop\\tdata", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Telegram Desktop\\tdata\\D877F783D5D3EF8C", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "Downloads\\Telegram Desktop", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\WhatsApp\\Cache", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\WhatsApp\\Local Storage\\leveldb", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\WhatsApp\\IndexedDB", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\WhatsApp\\logs", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIR, "AppData\\Local\\Packages\\*WhatsAppDesktop*\\LocalState", L"*.db*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Local\\Packages\\*WhatsAppDesktop*\\LocalState\\shared\\transfers", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Signal\\logs", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UFILE, "AppData\\Roaming\\Signal\\config.json", 0, 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIR, "AppData\\Roaming\\Signal\\sql", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Signal\\attachments.noindex", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Local\\Packages\\Microsoft.SkypeApp_*\\LocalState", L"*.db*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIR, "AppData\\Roaming\\Skype\\*", L"main.db*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Microsoft\\Skype for Desktop\\IndexedDB", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "Application Data\\Skype", L"main.db", 0 },
+  { "RAW-CHAT", 0, "W11", K_UFILE, "AppData\\Roaming\\ViberPC\\config.db", 0, 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIR, "AppData\\Roaming\\ViberPC\\*", L"viber.db*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Zoom\\logs", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Zoom\\data", L"*.db*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "Documents\\Zoom", L"*.txt", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\Session\\logs", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIR, "AppData\\Roaming\\Session\\sql", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UFILE, "AppData\\Roaming\\Session\\config.json", 0, 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\mIRC\\logs", L"*", 0 },
+  { "RAW-CHAT", 0, "W11", K_UDIRR, "AppData\\Roaming\\HexChat\\logs", L"*", 0 },
+  { "RAW-CLOUD", "cloud storage programs: OneDrive, Dropbox, Google Drive, Box, MEGA, pCloud, SugarSync, Syncthing, Nextcloud, FreeFileSync (records and logs; the stored user files are not copied)", "W09", K_UDIRR, "AppData\\Local\\Microsoft\\OneDrive\\logs", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIRR, "AppData\\Local\\Microsoft\\OneDrive\\settings", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Dropbox", L"info.json", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Dropbox", L"host.db*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Dropbox", L"*.dbx", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIRR, "AppData\\Local\\Dropbox\\instance1", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIRR, "AppData\\Local\\Dropbox\\instance2", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Dropbox\\machine_storage", L"tray-thumbnails.db", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Google\\DriveFS", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Google\\DriveFS\\*", L"*.db*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Google\\DriveFS\\*", L"*.sqlite*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Google\\DriveFS\\Logs", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIRR, "AppData\\Local\\Google\\Drive\\user_default", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIRR, "AppData\\Local\\Box\\Box", L"*.db*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIRR, "AppData\\Local\\Box\\Box", L"*.log", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIRR, "AppData\\Local\\Box Sync", L"*.db", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIRR, "AppData\\Local\\Mega Limited\\MEGAsync\\logs", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Mega Limited\\MEGAsync", L"*.db*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Mega Limited\\MEGAsync", L"*.cfg", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\pCloud", L"*.db*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UFILE, "AppData\\Local\\SugarSync\\sc1.log", 0, 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Syncthing", L"*.log", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Local\\Syncthing", L"*.xml", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIRR, "AppData\\Roaming\\SyncTrazor\\logs", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Roaming\\Nextcloud", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIRR, "AppData\\Roaming\\Nextcloud\\logs", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "AppData\\Roaming\\FreeFileSync\\Logs", L"*", 0 },
+  { "RAW-CLOUD", 0, "W09", K_UDIR, "Dropbox*\\.dropbox.cache", L"*.log", 0 },
+  { "RAW-SCAN", "network scanners: Advanced IP Scanner, SoftPerfect Network Scanner, Angry IP Scanner, Nmap/Zenmap, Advanced Port Scanner (settings, results, recent targets)", "W04", K_UDIR, "", L"advanced_ip_scanner_*.bin", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "AppData\\Local\\Temp", L"advanced_ip_scanner_*.bin", 0 },
+  { "RAW-SCAN", 0, "W04", K_DIRR, "\\Windows\\Temp", L"advanced_ip_scanner_*.bin", 0 },
+  { "RAW-SCAN", 0, "W04", K_DIR, "\\Windows\\SysWOW64\\config\\systemprofile", L"advanced_ip_scanner_*.bin", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIR, "", L"advanced_port_scanner_*.bin", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "AppData\\Local\\Temp", L"advanced_port_scanner_*.bin", 0 },
+  { "RAW-SCAN", 0, "W04", K_DIRR, "\\Windows\\Temp", L"advanced_port_scanner_*.bin", 0 },
+  { "RAW-SCAN", 0, "W04", K_DIR, "\\Windows\\SysWOW64\\config\\systemprofile", L"advanced_port_scanner_*.bin", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Desktop", L"netscan.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Desktop", L"netscan.lic", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Desktop", L"ipscan*.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Desktop", L"*.gnmap", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Downloads", L"netscan.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Downloads", L"netscan.lic", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Downloads", L"ipscan*.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Downloads", L"*.gnmap", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Documents", L"netscan.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Documents", L"netscan.lic", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Documents", L"ipscan*.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "Documents", L"*.gnmap", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "AppData\\Local\\Temp", L"netscan.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "AppData\\Local\\Temp", L"netscan.lic", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "AppData\\Local\\Temp", L"ipscan*.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "AppData\\Local\\Temp", L"*.gnmap", 0 },
+  { "RAW-SCAN", 0, "W04", K_DIRR, "\\Program Files*\\SoftPerfect Network Scanner", L"netscan.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_DIRR, "\\Windows\\Temp", L"netscan.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_DIRR, "\\PerfLogs", L"netscan.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_DIRR, "\\ProgramData", L"netscan.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_DIRR, "\\Users\\Public", L"netscan.xml", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, "AppData\\Roaming\\SoftPerfect Network Scanner", L"*", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, ".zenmap", L"*", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, ".nmap", L"*", 0 },
+  { "RAW-SCAN", 0, "W04", K_UDIRR, ".masscan", L"*", 0 },
+  { "RAW-ETL", "Windows trace logs: WDI (boot and shutdown performance), LogFiles\\WMI, SleepStudy, power efficiency, Delivery Optimization", "W10", K_DIR, "\\Windows\\System32\\WDI\\LogFiles", L"*.etl*", 0 },
+  { "RAW-ETL", 0, "W10", K_DIRR, "\\Windows\\System32\\WDI\\{*", L"*", 0 },
+  { "RAW-ETL", 0, "W10", K_DIRR, "\\Windows\\System32\\LogFiles\\WMI", L"*", 0 },
+  { "RAW-ETL", 0, "W10", K_DIRR, "\\Windows\\System32\\SleepStudy", L"*", 0 },
+  { "RAW-ETL", 0, "W10", K_DIRR, "\\ProgramData\\Microsoft\\Windows\\Power Efficiency Diagnostics", L"*", 0 },
+  { "RAW-ETL", 0, "W10", K_DIR, "\\Windows\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Logs", L"*.etl*", 0 },
+  { "RAW-ETL", 0, "W10", K_UDIRR, "AppData\\Local\\Microsoft\\CLR_v2.0", L"*.log", 0 },
+  { "RAW-ETL", 0, "W10", K_UDIRR, "AppData\\Local\\Microsoft\\CLR_v4.0", L"*.log", 0 },
+  { "RAW-ETL", 0, "W10", K_UDIRR, "AppData\\Local\\Microsoft\\CLR_v4.0_32", L"*.log", 0 },
+  { "RAW-APPS", "other programs that keep user activity: Steam, VLC, Aspera Connect, Synology Drive", "W10", K_DIR, "\\Program Files*\\Steam\\config", L"*.vdf", 0 },
+  { "RAW-APPS", 0, "W10", K_DIR, "\\Program Files*\\Steam\\logs", L"*.txt", 0 },
+  { "RAW-APPS", 0, "W10", K_UFILE, "AppData\\Roaming\\vlc\\vlc-qt-interface.ini", 0, 0 },
+  { "RAW-APPS", 0, "W10", K_UDIRR, "AppData\\Local\\Aspera\\Aspera Connect\\var\\log", L"*.log", 0 },
+  { "RAW-APPS", 0, "W10", K_UDIRR, ".aspera\\connect\\var\\log", L"*.log", 0 },
+  { "RAW-APPS", 0, "W10", K_UDIRR, "AppData\\Local\\SynologyDrive\\log", L"*", 0 },
+  { "RAW-TEMP", "files in the Temp folders (up to 500 MB per file); switch off with temp_files=N", "W09", K_UDIRR, "AppData\\Local\\Temp", L"*", 0 },
+  { "RAW-TEMP", 0, "W09", K_DIRR, "\\Windows\\Temp", L"*", 0 },
+  { "RAW-TEMP", 0, "W09", K_UDIRR, "Local Settings\\Temp", L"*", 0 },
   /* W17 server logs */
   { "RAW-IIS", "IIS: configuration, configuration history, site logs, HTTP.sys error logs", "W17", K_FILE, "\\Windows\\System32\\inetsrv\\config\\applicationHost.config", 0, 0 },
   { "RAW-IIS", 0, "W17", K_DIRR, "\\inetpub\\history", L"*", 0 },
@@ -190,7 +432,7 @@ static uint64_t MAXFILE = 2048ULL << 20; static int N_SKIPPED;
 /* profile roots: every folder in \Users, the service-account profiles and systemprofile */
 static char PROF[128][PM]; static int NPROF;
 static void profile_scan(const char *dir) {
-  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM]; u2w(dir, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd);
+  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM]; u2wp(dir, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd); w[PM - 1] = 0;
   HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
   do {
     if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
@@ -201,7 +443,8 @@ static void profile_scan(const char *dir) {
 static void profiles_find(void) {
   char b[PM]; NPROF = 0;
   snprintf(b, sizeof b, "%s\\Users", DRV); profile_scan(b);
-  snprintf(b, sizeof b, "%s\\Documents and Settings", DRV); profile_scan(b);            /* Windows 2003 / XP */
+  snprintf(b, sizeof b, "%s\\Documents and Settings", DRV); { wchar_t w[PM]; u2wp(b, w, PM); DWORD a = GetFileAttributesW(w);   /* Windows 2003 / XP; since Vista this is only a link to \Users: do not list every profile twice */
+    if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_REPARSE_POINT)) profile_scan(b); }
   snprintf(b, sizeof b, "%s\\Windows\\ServiceProfiles", DRV); profile_scan(b);
   snprintf(b, sizeof b, "%s\\Windows\\System32\\config\\systemprofile", DRV); if (exists(b) && NPROF < 128) snprintf(PROF[NPROF++], PM, "%s", b);
 }
@@ -216,9 +459,11 @@ static int seen_add(const char *tag, const char *path) {             /* 1 = new 
   char key[PM + 80]; snprintf(key, sizeof key, "%s|%s", tag, path); lowerc_db(key); unsigned h = 2166136261u; for (const char *q = key; *q; q++) h = (h ^ (unsigned char)*q) * 16777619u;
   unsigned k = h & (unsigned)(CSEEN - 1); while (SEEN[k]) { if (!strcmp(SEEN[k], key)) return 0; k = (k + 1) & (unsigned)(CSEEN - 1); }
   SEEN[k] = _strdup(key); NSEEN++; return 1; }
+#define TEMP_MAX (500ULL << 20)                                     /* largest file taken from the Temp folders */
 static void cat_add_file(lst *l, const char *id, const char *fullpath, uint64_t size) {
   if (!isalpha((unsigned char)fullpath[0]) || fullpath[1] != ':' || !seen_add(id, fullpath)) return;
-  if (size > MAXFILE) { char m[160]; snprintf(m, sizeof m, "%llu bytes is above the size limit of %llu MB (max_file_mb)", (unsigned long long)size, (unsigned long long)(MAXFILE >> 20));
+  uint64_t lim = !strcmp(id, "RAW-TEMP") && MAXFILE > TEMP_MAX ? TEMP_MAX : MAXFILE;
+  if (size > lim) { char m[160]; snprintf(m, sizeof m, "%llu bytes is above the size limit of %llu MB (%s)", (unsigned long long)size, (unsigned long long)(lim >> 20), lim == MAXFILE ? "max_file_mb" : "Temp folders");
     fprintf(FAILS, "%s,", id); csvq(FAILS, fullpath); fprintf(FAILS, ",SKIPPED_TOO_LARGE,"); csvq(FAILS, m); fprintf(FAILS, "\n"); l->skip++; N_SKIPPED++; return; }
   int d = toupper((unsigned char)fullpath[0]) - 'A', sys = toupper((unsigned char)DRV[0]) - 'A' == d;   /* files of another volume carry their drive letter in the category list */
   fprintf(l->f, "%s\n", sys ? fullpath + 2 : fullpath); l->n++;
@@ -226,30 +471,37 @@ static void cat_add_file(lst *l, const char *id, const char *fullpath, uint64_t 
   if (!VOLF[d] && !sys) { char vf[PM]; vol_file(fullpath[0], vf, sizeof vf); VOLF[d] = fopen_u(vf, L"wb"); }
   FILE *vl = sys ? ALLF : VOLF[d]; if (vl) { fprintf(vl, "%s\n", fullpath + 2); VOLN[d]++; } l->sum += size;
 }
+/* the folders of C0F itself are never collected (the kit can be started from Downloads or Temp) */
+static int own_path(const char *p) { const char *const o[2] = { WORK, KIT }; for (int i = 0; i < 2; i++) { size_t n = strlen(o[i]); if (n && !_strnicmp(p, o[i], n) && (!p[n] || p[n] == '\\')) return 1; } return 0; }
+/* long paths: u2wp adds the \\?\ prefix, so folders deeper than 260 characters are read too; what is longer than this program can hold is listed */
 static void cat_scan_dir(lst *l, const char *id, const char *dir, const wchar_t *pat, int recurse) {
-  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2w(dir, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd);
-  HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
+  wchar_t *w = (wchar_t *)malloc((PM + 8) * sizeof *w); char *sub = (char *)malloc(PM); WIN32_FIND_DATAW fd; char nm[800]; if (!w || !sub) { free(w); free(sub); return; }
+  u2wp(dir, w, PM); size_t n = wcslen(w); if (n && w[n - 1] == L'\\') n--;
+  wcscpy(w + n, L"\\*"); HANDLE h = FindFirstFileW(w, &fd); free(w); if (h == INVALID_HANDLE_VALUE) { free(sub); return; }
   do {
     if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
-    w2u(fd.cFileName, nm, sizeof nm); snprintf(sub, sizeof sub, "%s\\%s", dir, nm);
-    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (recurse && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) cat_scan_dir(l, id, sub, pat, recurse); }
+    w2u(fd.cFileName, nm, sizeof nm);
+    if (snprintf(sub, PM, "%s\\%s", dir, nm) >= PM) { fprintf(FAILS, "%s,", id); csvq(FAILS, dir); fprintf(FAILS, ",FAILED,\"path longer than %d characters: not collected\"\n", PM - 1); N_SKIPPED++; continue; }
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (recurse && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && !own_path(sub)) cat_scan_dir(l, id, sub, pat, recurse); }
     else { if (glob_ci(pat, fd.cFileName)) cat_add_file(l, id, sub, ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow); }
   } while (FindNextFileW(h, &fd));
-  FindClose(h);
+  FindClose(h); free(sub);
 }
 static void cat_one_file(lst *l, const char *id, const char *fullpath) {
-  wchar_t w[PM]; WIN32_FIND_DATAW fd; u2w(fullpath, w, PM); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return; FindClose(h);
+  wchar_t w[PM]; WIN32_FIND_DATAW fd; u2wp(fullpath, w, PM); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return; FindClose(h);
   if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { return; }
   cat_add_file(l, id, fullpath, ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow);
 }
 static void cat_hive(lst *l, const char *id, const char *base) { char p[PM]; cat_one_file(l, id, base); snprintf(p, sizeof p, "%s.LOG1", base); cat_one_file(l, id, p); snprintf(p, sizeof p, "%s.LOG2", base); cat_one_file(l, id, p); }
 static void cat_names(lst *l, const char *id, const char *dir, const char *names) {
   char buf[1024], p[PM]; snprintf(buf, sizeof buf, "%s", names);
-  for (char *t = strtok(buf, "|"); t; t = strtok(NULL, "|")) { snprintf(p, sizeof p, "%s\\%s", dir, t); cat_one_file(l, id, p); }
+  for (char *t = strtok(buf, "|"); t; t = strtok(NULL, "|")) { snprintf(p, sizeof p, "%s\\%s", dir, t); cat_one_file(l, id, p);
+    if ((size_t)snprintf(p, sizeof p, "%s\\%s-wal", dir, t) < sizeof p) cat_one_file(l, id, p);              /* SQLite side files: the newest entries of an open database are only there */
+    if ((size_t)snprintf(p, sizeof p, "%s\\%s-journal", dir, t) < sizeof p) cat_one_file(l, id, p); }
 }
 static void cat_profile_files(lst *l, const char *id, const char *base, const char *names) {   /* the base folder itself and each sub folder (Default, Profile 1, ...) */
   cat_names(l, id, base, names);
-  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2w(base, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd);
+  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2wp(base, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd); w[PM - 1] = 0;
   HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
   do {
     if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
@@ -258,14 +510,14 @@ static void cat_profile_files(lst *l, const char *id, const char *base, const ch
   FindClose(h);
 }
 static void cat_sql(lst *l, const char *id, const char *base) {
-  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2w(base, wd, PM); _snwprintf(w, PM, L"%ls\\MSSQL*", wd);
+  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2wp(base, wd, PM); _snwprintf(w, PM, L"%ls\\MSSQL*", wd); w[PM - 1] = 0;
   HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
   do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue; w2u(fd.cFileName, nm, sizeof nm); snprintf(sub, sizeof sub, "%s\\%s\\MSSQL\\Log", base, nm); cat_scan_dir(l, id, sub, L"*", 0); } while (FindNextFileW(h, &fd));
   FindClose(h);
 }
 
 static void cat_pgdata(lst *l, const char *id, const char *base) {      /* every PostgreSQL <version>\data folder, whole (includes pg_wal, global, base) */
-  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2w(base, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd);
+  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2wp(base, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd); w[PM - 1] = 0;
   HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
   do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue; w2u(fd.cFileName, nm, sizeof nm); snprintf(sub, sizeof sub, "%s\\%s\\data", base, nm); cat_scan_dir(l, id, sub, L"*", 1); } while (FindNextFileW(h, &fd));
   FindClose(h);
@@ -285,7 +537,7 @@ static void cat_db_roots(lst *l, const char *id) {
     if (forn) switch (r->kind) { case 'S': cat_db_dir(l, id, r, PL(sf)); break; case 'Y': case 'P': case 'G': cat_db_dir(l, id, r, PL(all)); break; case 'O': cat_db_dir(l, id, r, PL(of)); break; default: break; } } }
 /* what was found and how; Oracle data files are listed here (name and size), they are not copied */
 static void dbf_list(FILE *f, const char *dir, int rec) {
-  char p[PM], nm[PM]; wchar_t w[PM]; WIN32_FIND_DATAW fd; snprintf(p, sizeof p, "%s\\*", dir); u2w(p, w, PM); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
+  char p[PM], nm[PM]; wchar_t w[PM]; WIN32_FIND_DATAW fd; snprintf(p, sizeof p, "%s\\*", dir); u2wp(p, w, PM); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
   do { if (fd.cFileName[0] == L'.') continue; w2u(fd.cFileName, nm, sizeof nm); snprintf(p, sizeof p, "%s\\%s", dir, nm); if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (rec && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) dbf_list(f, p, 1); }
     else if (glob_ci(L"*.dbf", fd.cFileName) && seen_add("dbf", p)) { fprintf(f, "Oracle data file (not copied),"); csvq(f, p); fprintf(f, ",%llu\n", ((unsigned long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow); } } while (FindNextFileW(h, &fd)); FindClose(h); }
 static void db_locations(void) {
@@ -312,12 +564,20 @@ static void cat_scan_wild(lst *l, const char *id, const char *path, const wchar_
   const char *e = strchr(st, '\\'); size_t nb = (size_t)(b - path), nc = e ? (size_t)(e - path) : strlen(path);
   if (nb >= sizeof base || nc >= sizeof comp) return;
   memcpy(base, path, nb); base[nb] = 0; memcpy(comp, path, nc); comp[nc] = 0; snprintf(rest, sizeof rest, "%s", e ? e : "");
-  wchar_t w[PM]; WIN32_FIND_DATAW fd; u2w(comp, w, PM); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
+  wchar_t w[PM]; WIN32_FIND_DATAW fd; u2wp(comp, w, PM); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
   do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || fd.cFileName[0] == L'.') continue;
     char name[PM], full[3 * PM]; w2u(fd.cFileName, name, PM); int k = snprintf(full, sizeof full, "%s\\%s%s", base, name, rest); if (k > 0 && k < PM) cat_scan_dir(l, id, full, pat, rec);
   } while (FindNextFileW(h, &fd));
   FindClose(h);
 }
+/* folders that are not fixed paths: the Recycle Bin of every fixed drive, and the transcript folder set by Group Policy */
+static void cat_extra_roots(lst *l, const char *id) {
+  if (!strcmp(id, "RAW-RECYCLE")) { DWORD m = GetLogicalDrives(); for (int i = 0; i < 26; i++) { if (!(m & (1u << i))) continue; char r[4] = { (char)('A' + i), ':', '\\', 0 }, p[40]; if (GetDriveTypeA(r) != DRIVE_FIXED) continue; snprintf(p, sizeof p, "%c:\\$Recycle.Bin\\*", 'A' + i); cat_scan_wild(l, id, p, L"$I*", 0); } }
+  if (!strcmp(id, "RAW-PSTRANS")) { static const char *const k[] = { "SOFTWARE\\Policies\\Microsoft\\Windows\\PowerShell\\Transcription", "SOFTWARE\\Policies\\Microsoft\\PowerShellCore\\Transcription" };
+    for (int i = 0; i < 2; i++) { wchar_t wk[200], v[PM], x[PM]; char p[PM]; HKEY h; DWORD n = sizeof v - 2, t = 0; u2w(k[i], wk, 200); if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, wk, 0, KEY_READ | KEY_WOW64_64KEY, &h) != ERROR_SUCCESS) continue;
+      if (RegQueryValueExW(h, L"OutputDirectory", NULL, &t, (BYTE *)v, &n) == ERROR_SUCCESS && (t == REG_SZ || t == REG_EXPAND_SZ)) { v[n / 2] = 0; DWORD e = ExpandEnvironmentStringsW(v, x, PM); if (e && e <= PM) { w2u(x, p, sizeof p); size_t q = strlen(p); while (q > 3 && p[q - 1] == '\\') p[--q] = 0;
+          char r[4] = { p[0], ':', '\\', 0 }; if (isalpha((unsigned char)p[0]) && p[1] == ':' && GetDriveTypeA(r) == DRIVE_FIXED) cat_scan_dir(l, id, p, L"PowerShell_transcript*", 1); } }
+      RegCloseKey(h); } } }
 static void cat_build(void) {
   char dirp[PM]; snprintf(ALLFILE, sizeof ALLFILE, "%s\\raw\\list-all.txt", WORK); ALLF = fopen_u(ALLFILE, L"wb");
   profiles_find(); const char *cur = NULL; cstate *c = NULL; snprintf(dirp, sizeof dirp, "%s\\raw\\lists", WORK); dir_make(dirp);
@@ -325,12 +585,13 @@ static void cat_build(void) {
     const cat_t *e = &CAT[i];
     if (!OPT_DBFOR && !strcmp(e->id, "RAW-DBFOR")) { if (e->what) item(e->id, e->what, "SKIPPED", "not collected: answer N (default) to the database question"); continue; }
     if (!OPT_CTRIMG && !strcmp(e->id, "RAW-CTRVOL")) { if (e->what) item(e->id, e->what, "SKIPPED", "not collected: answer N (default) to the container question"); continue; }
+    if (!OPT_TEMP && !strcmp(e->id, "RAW-TEMP")) { if (e->what) item(e->id, e->what, "SKIPPED", "not collected: temp_files=N in c0f.conf"); continue; }
     if (!cur || strcmp(cur, e->id)) {
       if (NCS >= 64) { break; }
       c = &CS[NCS++]; c->id = e->id; c->what = e->what; c->domain = e->domain; cur = e->id;
       snprintf(c->file, sizeof c->file, "%s\\raw\\lists\\%s.txt", WORK, e->id); c->l.f = fopen_u(c->file, L"wb"); c->l.n = 0; c->l.sum = 0; c->l.skip = 0;
       if (!c->l.f) { fprintf(stderr, "cannot write %s\n", c->file); return; }
-      cat_db_roots(&c->l, e->id);
+      cat_db_roots(&c->l, e->id); cat_extra_roots(&c->l, e->id);
     }
     lst *l = &c->l; char p[PM];
     switch (e->kind) {
@@ -343,8 +604,10 @@ static void cat_build(void) {
       case K_PGDATA: snprintf(p, sizeof p, "%s%s", DRV, e->rel); cat_pgdata(l, e->id, p); break;
       default:
         for (int u = 0; u < NPROF; u++) {
-          snprintf(p, sizeof p, "%s\\%s", PROF[u], e->rel);
+          if (atoi(OSVER) >= 6 && (!strncmp(e->rel, "Local Settings\\", 15) || !strncmp(e->rel, "Application Data\\", 17))) break;   /* on Vista and later these are links to AppData: same files */
+          snprintf(p, sizeof p, "%s%s%s", PROF[u], e->rel[0] ? "\\" : "", e->rel);
           if (e->kind == K_UFILE) cat_one_file(l, e->id, p);
+          else if ((e->kind == K_UDIR || e->kind == K_UDIRR) && strchr(e->rel, '*')) cat_scan_wild(l, e->id, p, e->pat, e->kind == K_UDIRR);
           else if (e->kind == K_UDIR) cat_scan_dir(l, e->id, p, e->pat, 0);
           else if (e->kind == K_UDIRR) cat_scan_dir(l, e->id, p, e->pat, 1);
           else if (e->kind == K_UHIVE) cat_hive(l, e->id, p);
@@ -432,8 +695,8 @@ static void write_catalog(void) {
   fprintf(f, "id\tdomain\tmethod\tsource\tdescription\n"); const char *kn[] = { "file", "ntfs-metadata", "folder", "folder-recursive", "registry-hive+logs", "per-user-file", "per-user-folder", "per-user-folder-recursive", "per-user-hive+logs", "per-user-browser-profiles", "sql-server-logs" , "postgresql-data-folders"};
   const char *cur = NULL, *what = ""; for (int i = 0; i < NCAT; i++) { const cat_t *e = &CAT[i]; if (!cur || strcmp(cur, e->id)) { cur = e->id; what = e->what ? e->what : ""; }
     fprintf(f, "%s\t%s\t%s\t%s%s\t%s\n", e->id, e->domain, kn[e->kind], e->rel, e->names ? " [files in each profile]" : "", what); }
-  static const char *live[][3] = { { "LIVE-SYS", "W01", "system facts (OS, host, time, memory)" }, { "LIVE-SMB", "W04", "SMB versions and settings, sessions, open files, share and folder permissions" }, { "LIVE-EVT", "W08", "newest events (last hour) of the main logs, exported live: Windows writes them to the disk with a delay" }, { "LIVE-AUDIT", "W08", "audit policy: which events Windows records" }, { "LIVE-PROC", "W03", "processes with image hash, loaded modules" }, { "LIVE-NET", "W04", "connections, adapters, ARP, routes, DNS cache, shares, sessions" },
-    { "LIVE-SVC", "W23", "services and drivers with start type" }, { "LIVE-DRV", "W01", "drives and file systems" }, { "LIVE-ACC", "W05", "local users, groups, group members" }, { "LIVE-REG", "W06/W07", "autostart and security-relevant registry values (HKLM both views, loaded user hives)" },
+  static const char *live[][3] = { { "LIVE-SYS", "W01", "system facts (OS, host, time, memory)" }, { "LIVE-SMB", "W04", "SMB versions and settings, sessions, open files, share and folder permissions" }, { "LIVE-EVT", "W08", "newest events (last hour) of the main logs, exported live: Windows writes them to the disk with a delay" }, { "LIVE-AUDIT", "W08", "audit policy: which events Windows records" }, { "LIVE-PROC", "W03", "processes with start time, account, command line and image hash; loaded modules" }, { "LIVE-INJ", "W03", "executable private memory, hidden program images, threads outside program files, changed code of system libraries" }, { "LIVE-HND", "W03", "open handles with their target; named pipes" }, { "LIVE-KRN", "W03", "loaded kernel modules; driver signature, test signing, memory integrity and debugger state" }, { "LIVE-TASK", "W06", "scheduled tasks as a table, checked against the registry" }, { "LIVE-WMI", "W06", "WMI event subscriptions" }, { "LIVE-FIX", "W01", "installed Windows updates" }, { "LIVE-BDE", "W01", "BitLocker status (no recovery keys)" }, { "LIVE-DEF", "W14", "Defender status, detections and threats; registered antivirus products" }, { "LIVE-RP", "W01", "restore points and shadow copies" }, { "PARSE-PE", "W03", "program files: sections, entropy, imports, exports, compile time" }, { "PARSE-SIGN", "W03", "digital signatures of running programs, services, drivers and loaded libraries (offline check)" }, { "PARSE-UFILES", "W09", "Desktop, Downloads, Documents, Temp and Public of every user: hashes, signature, download source" }, { "PARSE-RECYCLE", "W09", "Recycle Bin records: original path, size, time of deletion, account" }, { "LIVE-NET", "W04", "connections, adapters, ARP, routes, DNS cache, shares, sessions" },
+    { "LIVE-SVC", "W23", "services and drivers with start type" }, { "LIVE-DRV", "W01", "drives, volumes and disks attached now" }, { "PARSE-DRV", "W15", "drives connected in the past: USB, disks, SD cards, phones, network drives, per user, with connect and disconnect times" }, { "LIVE-ACC", "W05", "local users, groups, group members" }, { "LIVE-REG", "W06/W07", "autostart and security-relevant registry values (HKLM both views, loaded user hives)" },
     { "LIVE-PROG", "W27", "installed programs from the Uninstall keys" }, { "LIVE-ENV", "W01", "environment of the collector (administrator)" }, { "PARSE-EVTX", "W08", "every event of every copied .evtx as CSV, plus events-highlights.csv" }, { "MEM-RAM", "W03", "RAM image of the physical memory (WinPmem; kernel driver loaded briefly)" }, { "PARSE-ANTIFOR", "W08", "anti-forensics indicators" }, { "PARSE-PROGS", "W10", "executed-program analysis (installed versus portable)" }, { "REPORT-HTML", "W01", "HTML report to browse the collection (written into the archive)" }, { "PARSE-BKEYS", "W11", "Chromium saved-password keys exported with Windows DPAPI (report decrypts passwords with them)" }, { "PARSE-REG", "W07/W10", "registry hives as CSV: key subtrees with last-write times, UserAssist, BAM, ShimCache, Amcache" }, { "PARSE-PF", "W10", "Prefetch files as CSV (run count, last 8 run times, volumes, files loaded)" }, { "RAW-MFT", "W09/W21", "$MFT copy, mft.csv, bodyfile" }, { "RAW-USN", "W09", "USN change journal" } };
   for (size_t i = 0; i < sizeof live / sizeof live[0]; i++) fprintf(f, "%s\t%s\tlive-api\t-\t%s\n", live[i][0], live[i][1], live[i][2]);
   fclose(f);

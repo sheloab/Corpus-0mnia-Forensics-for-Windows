@@ -16,6 +16,8 @@ typedef struct {
   char sha256[65], md5[33];   /* set only when the whole stream was copied */
 } copy_result;
 
+#define COPY_NOT_ON_DISK (-2)   /* nothing written; read the MFT record again a little later */
+
 /* returns 0 only when every byte from the start offset to the end of the stream was read and written.
  * On failure the hashes stay empty and err says how far the copy got. */
 int c0f_copy_stream(ntfs_vol *v, uint64_t rec, const char *stream, int usn_skip, copy_write_fn w, void *wctx,

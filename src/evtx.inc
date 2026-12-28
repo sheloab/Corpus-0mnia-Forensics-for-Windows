@@ -171,7 +171,7 @@ static void evtx_one(const char *path, FILE *out, FILE *hf, const char *logname,
 }
 static const char *EV_HEAD = "record_id,time_utc,event_id,level,provider,channel,computer,task,opcode,keywords,process_id,thread_id,user_sid,event_data";
 static void evtx_find(const char *dir, char (*names)[PM], int *n, int max) {   /* *.evtx under dir, recursive */
-  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2w(dir, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
+  wchar_t w[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM]; u2wp(dir, wd, PM); _snwprintf(w, PM, L"%ls\\*", wd); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return;
   do { if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue; w2u(fd.cFileName, nm, sizeof nm); snprintf(sub, sizeof sub, "%s\\%s", dir, nm);
     if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) evtx_find(sub, names, n, max); }
     else { size_t l = wcslen(fd.cFileName); if (l > 5 && !_wcsicmp(fd.cFileName + l - 5, L".evtx") && *n < max) { snprintf(names[*n], PM, "%s", sub); (*n)++; } } } while (FindNextFileW(h, &fd));

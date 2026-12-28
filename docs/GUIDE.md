@@ -89,13 +89,14 @@ Views:
 - **Artifacts**: missing files, web history, downloads, saved logins, the MFT listing, the parsed tables (events, UserAssist, BAM, ShimCache, Amcache, Prefetch, registry, programs, accounts, services, processes, network), the anti-forensics indicators, and a credential search.
 - File views: text, table (sortable, filterable), hex, image and a read-only SQLite browser. The bottom bar shows the full path, size, times, SHA-256 (with a "verify against file" button) and the original location.
 
-Saved browser passwords are shown in full, not masked. Firefox passwords are decrypted from the collected `key4.db` when the profile has no primary password. Chromium passwords are decrypted with the key that `c0f.exe` exported with Windows DPAPI at collection time; this works only for the account that ran `c0f.exe`, so the passwords of other users show as not decrypted together with the reason. Chrome app-bound (v20) passwords cannot be decrypted. Automatic decryption and the credential search are best-effort and can be inaccurate or incomplete: confirm every result against the original system.
+Saved browser passwords are shown in full, not masked. Firefox passwords are decrypted from the collected `key4.db` when the profile has no primary password. Chromium passwords are decrypted with the key that `c0f.exe` exported with Windows DPAPI at collection time; this works for every account that is **logged on** during the run. The passwords and cookies of accounts that are not logged on show as `NOT decrypted` together with the reason. Cookies are shown the same way. Chrome app-bound (v20) passwords cannot be decrypted. Automatic decryption and the credential search are best-effort and can be inaccurate or incomplete: confirm every result against the original system.
 
 ## 5. Things to know
 
 - The system changes while the collection runs. Log files that Windows is writing can lack the last few seconds; the event parser counts such a damaged last record as "log was being written", not as damage. An event written moments before the run may not be in the copy yet (a log cleared just before the run showed up only after a pause).
 - ShimCache and parts of BAM are written to the registry late (ShimCache at shutdown), so very recent runs of a program may not appear.
-- Prefetch is off by default on Windows Server: `PARSE-PF` then reports `NOT_FOUND`.
+- Prefetch is off by default on Windows Server: `PARSE-PF` then reports `NOT_FOUND`. A Prefetch file that Windows wrote moments before the copy can still be empty on the disk: `PARSE-PF` then reports `PARTIAL` and names the file.
+- A file that Windows wrote in the last seconds can have no place on the disk yet. C0F then reads its record again for up to 20 seconds (60 seconds for the whole run). `raw\files.log.csv` shows `read again after N s` for a file that was copied this way, and `FAIL` with the reason for a file that still had no place.
 - Anti-forensics indicators and the executed-program analysis are leads, not proof: normal software triggers some of them.
 - The RAM image loads a signed kernel driver for the dump and removes it. Some endpoint-protection products block that; the step then reports `FAILED` and the run continues.
 - `parsed\browser-keys.json` holds browser master keys. It is protected by the archive password like everything else; handle it as a secret.

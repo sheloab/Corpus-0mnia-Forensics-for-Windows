@@ -20,6 +20,7 @@ output_folder=default
 # All container configuration is always collected.
 containers_images=N
 
+
 # 7. Database forensic data (redo/undo, tempdb, transaction logs, audit files, main data files, backups). Default N.
 # Live queries (sessions, accounts) need a login: for an unattended run give it in the environment, never in this file:
 #   C0F_MSSQL_USER, C0F_MSSQL_PW, C0F_MYSQL_USER, C0F_MYSQL_PW, C0F_PG_USER, C0F_PG_PW
@@ -32,5 +33,7 @@ db_forensic=N
 archive=Y
 # max_file_mb: single files above this size are skipped and listed
 max_file_mb=2048
+# temp_files: N = do not copy the files in the Temp folders (Y copies them, up to 500 MB per file)
+temp_files=Y
 keep_work=N
 dry_run=N
