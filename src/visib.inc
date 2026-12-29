@@ -286,6 +286,14 @@ static void parse_recycle(void) {
         if (recycle_one(o, file, v, sid, nm)) n++; else bad++; } while (FindNextFileW(hi, &fi));
       FindClose(hi); } while (FindNextFileW(hs, &fs));
     FindClose(hs); }
+  /* records with a long name are stored under _long with a short name: long-paths.csv has the original path */
+  for (char v = 'A'; v <= 'Z'; v++) { snprintf(base, sizeof base, "%s\\raw\\files\\%c\\_long\\long-paths.csv", WORK, v); FILE *lf = fopen_u(base, L"rb"); if (!lf) continue; static char ln[200100], op[100000], sp[2 * PM];
+    while (fgets(ln, sizeof ln, lf)) { if (!csv_field(ln, 1, op, sizeof op) || _strnicmp(op + 1, ":\\$Recycle.Bin\\", 15) || !csv_field(ln, 0, sp, PM)) continue;
+      char *sd = op + 16, *nm = strchr(sd, '\\'); if (!nm) continue; *nm++ = 0; if (strncmp(nm, "$I", 2) || strchr(nm, '\\')) continue;
+      char file[3 * PM]; snprintf(file, sizeof file, "%s\\raw\\files\\%s", WORK, sp); if (strlen(file) >= PM) { bad++; continue; }
+      if (!o) { snprintf(p, sizeof p, "%s\\parsed", WORK); dir_make(p); snprintf(p, sizeof p, "%s\\parsed\\recycle-bin.csv", WORK); o = fopen_u(p, L"wb"); if (!o) break; fprintf(o, "original_path,size,deleted_utc,deleted_by,sid,content_file,content_still_there\n"); }
+      if (recycle_one(o, file, op[0], sd, nm)) n++; else bad++; }
+    fclose(lf); }
   if (o) fclose(o);
   char d[160]; snprintf(d, sizeof d, "recycle-bin.csv, %d deleted files and folders, %d records not readable", n, bad); item("PARSE-RECYCLE", what, n ? (bad ? "PARTIAL" : "OK") : bad ? "FAILED" : "EMPTY", n || bad ? d : "the Recycle Bin is empty"); }
 #pragma GCC diagnostic pop

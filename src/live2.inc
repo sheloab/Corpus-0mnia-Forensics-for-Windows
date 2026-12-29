@@ -86,17 +86,27 @@ static void live_programs(void) {
 }
 
 /* ---------------------------------------------------------------- accounts, groups, shares, sessions */
+static void ft_str(const FILETIME *ft, char *o, size_t n);
+typedef struct { char name[200], sid[200], last[40], pwset[40], priv[16]; int enabled, locked; unsigned long logons, bad; } acct;
+static acct *ACC; static int NACC; static DWORD LOCK_SEC = 0xFFFFFFFFu; static int IS_DC;   /* also used by accounts.inc */
 static void live_accounts(void) {
   HMODULE m = LoadLibraryA("netapi32.dll"); if (!m) { item("LIVE-ACC", "local accounts and groups", "FAILED", "netapi32 missing"); return; }
   typedef NET_API_STATUS (WINAPI *ue_t)(LPCWSTR, DWORD, DWORD, LPBYTE *, DWORD, LPDWORD, LPDWORD, LPDWORD); typedef NET_API_STATUS (WINAPI *fr_t)(LPVOID);
   typedef NET_API_STATUS (WINAPI *ge_t)(LPCWSTR, DWORD, LPBYTE *, DWORD, LPDWORD, LPDWORD, PDWORD_PTR); typedef NET_API_STATUS (WINAPI *gm_t)(LPCWSTR, LPCWSTR, DWORD, LPBYTE *, DWORD, LPDWORD, LPDWORD, PDWORD_PTR);
   ue_t ue = (ue_t)(void *)GetProcAddress(m, "NetUserEnum"); fr_t fr = (fr_t)(void *)GetProcAddress(m, "NetApiBufferFree"); ge_t ge = (ge_t)(void *)GetProcAddress(m, "NetLocalGroupEnum"); gm_t gm = (gm_t)(void *)GetProcAddress(m, "NetLocalGroupGetMembers");
-  FILE *f = csvopen("accounts.csv", "name,enabled,privilege,password_age_days,last_logon,logon_count,bad_password_count,full_name,comment,flags"); int nu = 0;
-  if (f && ue && fr) { LPBYTE b = NULL; DWORD er = 0, tot = 0, resume = 0; if (ue(NULL, 2, 0, &b, MAX_PREFERRED_LENGTH, &er, &tot, &resume) == NERR_Success && b) { USER_INFO_2 *u = (USER_INFO_2 *)b; static const char *pr[] = { "guest", "user", "administrator" };
+  FILE *f = csvopen("accounts.csv", "name,enabled,privilege,password_age_days,last_logon,logon_count,bad_password_count,full_name,comment,flags,password_last_set_utc,locked,sid"); int nu = 0;
+  { typedef NET_API_STATUS (WINAPI *mg_t)(LPCWSTR, DWORD, LPBYTE *); mg_t mg = (mg_t)(void *)GetProcAddress(m, "NetUserModalsGet"); LPBYTE b = NULL; if (mg && fr && mg(NULL, 3, &b) == NERR_Success && b) { LOCK_SEC = ((USER_MODALS_INFO_3 *)b)->usrmod3_lockout_duration; fr(b); }
+    typedef NET_API_STATUS (WINAPI *sg_t)(LPWSTR, DWORD, LPBYTE *); sg_t sg = (sg_t)(void *)GetProcAddress(m, "NetServerGetInfo"); b = NULL; if (sg && fr && sg(NULL, 101, &b) == NERR_Success && b) { IS_DC = (((SERVER_INFO_101 *)b)->sv101_type & (SV_TYPE_DOMAIN_CTRL | SV_TYPE_DOMAIN_BAKCTRL)) != 0; fr(b); } }
+  FILETIME nf; GetSystemTimeAsFileTime(&nf); uint64_t now = ((uint64_t)nf.dwHighDateTime << 32) | nf.dwLowDateTime;
+  if (f && ue && fr) { LPBYTE b = NULL; DWORD er = 0, tot = 0, resume = 0; if (ue(NULL, 2, 0, &b, MAX_PREFERRED_LENGTH, &er, &tot, &resume) == NERR_Success && b) { USER_INFO_2 *u = (USER_INFO_2 *)b; static const char *pr[] = { "guest", "user", "administrator" }; ACC = (acct *)calloc(er ? er : 1, sizeof *ACC);
       for (DWORD i = 0; i < er; i++, nu++) { char a[400], fn[400], cm[600], ll[40] = ""; w2u(u[i].usri2_name, a, sizeof a); w2u(u[i].usri2_full_name ? u[i].usri2_full_name : L"", fn, sizeof fn); w2u(u[i].usri2_comment ? u[i].usri2_comment : L"", cm, sizeof cm);
         if (u[i].usri2_last_logon) { time_t t = (time_t)u[i].usri2_last_logon; struct tm *g = gmtime(&t); if (g) strftime(ll, sizeof ll, "%Y-%m-%dT%H:%M:%SZ", g); }
         csvq(f, a); fprintf(f, ",%s,%s,%lu,%s,%lu,%lu,", (u[i].usri2_flags & UF_ACCOUNTDISABLE) ? "no" : "yes", u[i].usri2_priv < 3 ? pr[u[i].usri2_priv] : "?", (unsigned long)(u[i].usri2_password_age / 86400), ll, (unsigned long)u[i].usri2_num_logons, (unsigned long)u[i].usri2_bad_pw_count);
-        csvq(f, fn); fputc(',', f); csvq(f, cm); fprintf(f, ",0x%lx\n", (unsigned long)u[i].usri2_flags); } fr(b); } }
+        csvq(f, fn); fputc(',', f); csvq(f, cm); char ps[40] = "", sd[200] = ""; int lk = (u[i].usri2_flags & UF_LOCKOUT) != 0;
+        if (u[i].usri2_password_age) { uint64_t t = now - (uint64_t)u[i].usri2_password_age * 10000000ULL; FILETIME pf; pf.dwLowDateTime = (DWORD)t; pf.dwHighDateTime = (DWORD)(t >> 32); ft_str(&pf, ps, sizeof ps); if (t < 116444736000000000ULL + 86400ULL * 10000000ULL * 365) ps[0] = 0; }   /* an age back to 1970 or before = never set */
+        { BYTE sb[SECURITY_MAX_SID_SIZE]; DWORD sl = sizeof sb, dl = 256; wchar_t dom[256]; SID_NAME_USE us; if (LookupAccountNameW(NULL, u[i].usri2_name, (PSID)sb, &sl, dom, &dl, &us) && us == SidTypeUser) { LPWSTR sw = NULL; if (ConvertSidToStringSidW((PSID)sb, &sw)) { w2u(sw, sd, sizeof sd); LocalFree(sw); } } }
+        fprintf(f, ",0x%lx,%s,%s,%s\n", (unsigned long)u[i].usri2_flags, ps, lk ? "yes" : "no", sd);
+        if (ACC) { acct *c = &ACC[NACC++]; snprintf(c->name, sizeof c->name, "%s", a); snprintf(c->sid, sizeof c->sid, "%s", sd); snprintf(c->last, sizeof c->last, "%s", ll); snprintf(c->pwset, sizeof c->pwset, "%s", ps); snprintf(c->priv, sizeof c->priv, "%s", u[i].usri2_priv < 3 ? pr[u[i].usri2_priv] : "?"); c->enabled = !(u[i].usri2_flags & UF_ACCOUNTDISABLE); c->locked = lk; c->logons = u[i].usri2_num_logons; c->bad = u[i].usri2_bad_pw_count; } } fr(b); } }
   if (f) fclose(f);
   FILE *g = csvopen("group-members.csv", "group,member,member_kind"); int ng = 0, nm = 0;
   if (g && ge && gm && fr) { LPBYTE b = NULL; DWORD er = 0, tot = 0; DWORD_PTR res = 0; if (ge(NULL, 0, &b, MAX_PREFERRED_LENGTH, &er, &tot, &res) == NERR_Success && b) { LOCALGROUP_INFO_0 *gi = (LOCALGROUP_INFO_0 *)b;

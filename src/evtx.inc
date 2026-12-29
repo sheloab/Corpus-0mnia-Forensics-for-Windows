@@ -118,7 +118,7 @@ static const char *xn_attr(bx *b, const char *path, const char *name, char *out,
 typedef struct { unsigned id; const char *match; int on_channel; } hl_t;
 static const hl_t HL[] = {   /* investigation-relevant events (JPCERT/CC report 2017 and Microsoft guidance, as listed in the design); match = text that must appear in the channel or provider */
   {4624,"Security",1},{4625,"Security",1},{4627,"Security",1},{4634,"Security",1},{4647,"Security",1},{4648,"Security",1},{4672,"Security",1},{4768,"Security",1},{4769,"Security",1},{4771,"Security",1},{4776,"Security",1},{4778,"Security",1},{4779,"Security",1},
-  {4688,"Security",1},{4697,"Security",1},{4698,"Security",1},{4699,"Security",1},{4700,"Security",1},{4702,"Security",1},{4720,"Security",1},{4722,"Security",1},{4724,"Security",1},{4726,"Security",1},{4728,"Security",1},{4732,"Security",1},{4738,"Security",1},{4756,"Security",1},{4946,"Security",1},{4947,"Security",1},{4948,"Security",1},{5136,"Security",1},{5140,"Security",1},{5142,"Security",1},{5143,"Security",1},{5144,"Security",1},{5145,"Security",1},{5168,"Security",1},{3000,"SMBServer",0},{551,"SMBServer",0},{1006,"SMBServer",0},{31001,"SMBClient",0},{1102,"Security",1},
+  {4688,"Security",1},{4697,"Security",1},{4698,"Security",1},{4699,"Security",1},{4700,"Security",1},{4702,"Security",1},{4720,"Security",1},{4722,"Security",1},{4723,"Security",1},{4724,"Security",1},{4725,"Security",1},{4726,"Security",1},{4740,"Security",1},{4767,"Security",1},{4781,"Security",1},{4728,"Security",1},{4732,"Security",1},{4738,"Security",1},{4756,"Security",1},{4946,"Security",1},{4947,"Security",1},{4948,"Security",1},{5136,"Security",1},{5140,"Security",1},{5142,"Security",1},{5143,"Security",1},{5144,"Security",1},{5145,"Security",1},{5168,"Security",1},{3000,"SMBServer",0},{551,"SMBServer",0},{1006,"SMBServer",0},{31001,"SMBClient",0},{1102,"Security",1},
   {104,"System",1},{1100,"Security",1},{6005,"EventLog",0},{6006,"EventLog",0},{6008,"EventLog",0},{7036,"Service Control Manager",0},{7040,"Service Control Manager",0},{7045,"Service Control Manager",0},{12,"Kernel-General",0},{13,"Kernel-General",0},
   {1149,"RemoteConnectionManager",0},{21,"LocalSessionManager",0},{22,"LocalSessionManager",0},{24,"LocalSessionManager",0},{25,"LocalSessionManager",0},{1024,"TerminalServices-ClientActiveXCore",0},{1102,"TerminalServices-ClientUSBDevices",0},
   {4103,"PowerShell",0},{4104,"PowerShell",0},{4105,"PowerShell",0},{4106,"PowerShell",0},{400,"PowerShell",0},{403,"PowerShell",0},{800,"PowerShell",0},{5857,"WMI-Activity",0},{5858,"WMI-Activity",0},{5859,"WMI-Activity",0},{5860,"WMI-Activity",0},{5861,"WMI-Activity",0},
@@ -132,10 +132,12 @@ static int is_highlight(unsigned id, const char *chan, const char *prov) {
 static void csv_text(FILE *f, const char *s) {   /* CSV text; newlines kept as \n so every event stays on one line */
   fputc('"', f); for (; *s; s++) { if (*s == '"') fputc('"', f); if (*s == '\r') continue; if (*s == '\n') { fputs("\\n", f); continue; } fputc(*s, f); } fputc('"', f);
 }
-typedef struct { uint64_t events, chunks, bad_chunks, bad_records, tail_records; } evstat;
+typedef struct { uint64_t events, chunks, bad_chunks, bad_records, tail_records, newest /* highest record number seen */, after /* highlights: only records above this number */, added; } evstat;
 static void ev_emit(bx *b, uint64_t rid, uint64_t ft, FILE *f, FILE *hf, const char *logname, evstat *st) {
   char ts[48] = "", lv[16], tk[16], op[16], kw[40], pid[16], tid[16], uid[96], idq[16]; FILETIME fi; SYSTEMTIME sy; fi.dwLowDateTime = (DWORD)ft; fi.dwHighDateTime = (DWORD)(ft >> 32);
-  if (FileTimeToSystemTime(&fi, &sy)) snprintf(ts, sizeof ts, "%04d-%02d-%02dT%02d:%02d:%02d.%07lluZ", sy.wYear, sy.wMonth, sy.wDay, sy.wHour, sy.wMinute, sy.wSecond, (unsigned long long)(ft % 10000000ULL));
+  char tc[64]; xn_attr(b, "Event/System/TimeCreated", "SystemTime", tc, sizeof tc);
+  if (!ft && !strncmp(tc, "20", 2)) snprintf(ts, sizeof ts, "%.40s", tc);      /* Server 2012 R2 leaves the time of the last record of an export empty in the record header: the event itself has it */
+  else if (FileTimeToSystemTime(&fi, &sy)) snprintf(ts, sizeof ts, "%04d-%02d-%02dT%02d:%02d:%02d.%07lluZ", sy.wYear, sy.wMonth, sy.wDay, sy.wHour, sy.wMinute, sy.wSecond, (unsigned long long)(ft % 10000000ULL));
   const char *eid = xn_text(b, "Event/System/EventID"); char prov[200], chan[200]; xn_attr(b, "Event/System/Provider", "Name", prov, sizeof prov); (void)lv; (void)idq;
   snprintf(chan, sizeof chan, "%s", xn_text(b, "Event/System/Channel")); snprintf(lv, sizeof lv, "%s", xn_text(b, "Event/System/Level")); snprintf(tk, sizeof tk, "%s", xn_text(b, "Event/System/Task")); snprintf(op, sizeof op, "%s", xn_text(b, "Event/System/Opcode")); snprintf(kw, sizeof kw, "%s", xn_text(b, "Event/System/Keywords"));
   xn_attr(b, "Event/System/Execution", "ProcessID", pid, sizeof pid); xn_attr(b, "Event/System/Execution", "ThreadID", tid, sizeof tid); xn_attr(b, "Event/System/Security", "UserID", uid, sizeof uid);
@@ -147,6 +149,7 @@ static void ev_emit(bx *b, uint64_t rid, uint64_t ft, FILE *f, FILE *hf, const c
       if (data) sappend(&data, " | ", 3); sappend(&data, nm, strlen(nm)); sappend(&data, "=", 1); sappend(&data, t, strlen(t)); } }
   char rec[24]; { const char *xr = xn_text(b, "Event/System/EventRecordID"); snprintf(rec, sizeof rec, "%s,", xr[0] ? xr : "0"); if (!xr[0]) snprintf(rec, sizeof rec, "%llu,", (unsigned long long)rid); }   /* the event's own number, as Windows reports it; the file header number differs in exported logs */ const char *comp = xn_text(b, "Event/System/Computer");
   FILE *outs[2] = { f, hf }; int hl = is_highlight((unsigned)atoi(eid), chan, prov);
+  uint64_t rn = strtoull(rec, NULL, 10); if (rn > st->newest) st->newest = rn; if (rn <= st->after) hl = 0; if (hl && hf) st->added++;
   for (int k = 0; k < 2; k++) { FILE *o = outs[k]; if (!o || (k == 1 && !hl)) continue; if (k == 1) { csv_text(o, logname); fputc(',', o); }
     fputs(rec, o); fprintf(o, "%s,%s,%s,", ts, eid, lv); csv_text(o, prov); fputc(',', o); csv_text(o, chan); fputc(',', o); csv_text(o, comp); fprintf(o, ",%s,%s,%s,%s,%s,", tk, op, kw, pid, tid); csv_text(o, uid); fputc(',', o); csv_text(o, data ? data : ""); fputc('\n', o); }
   free(data); st->events++;
@@ -177,19 +180,30 @@ static void evtx_find(const char *dir, char (*names)[PM], int *n, int max) {   /
     else { size_t l = wcslen(fd.cFileName); if (l > 5 && !_wcsicmp(fd.cFileName + l - 5, L".evtx") && *n < max) { snprintf(names[*n], PM, "%s", sub); (*n)++; } } } while (FindNextFileW(h, &fd));
   FindClose(h);
 }
+static int long_orig(const char *path, char *o, size_t on);
+/* Windows keeps the newest events in memory: they can be missing in the raw copy of a log. The live export of the last hour (LIVE-EVT) has them:
+   those above the last record number of the raw copy go into the highlights too, so every check that reads the highlights sees them. */
+static const char *LIVE_LG[] = { "Security", "System", "Application", "Microsoft-Windows-PowerShell/Operational", "Microsoft-Windows-SMBServer/Security", "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational", "Microsoft-Windows-TaskScheduler/Operational", "Microsoft-Windows-Windows Defender/Operational" };
+#define NLIVE_LG (sizeof LIVE_LG / sizeof LIVE_LG[0])
+static void live_lg_file(const char *log, char *o, size_t n) { snprintf(o, n, "%s", log); for (char *q = o; *q; q++) if (*q == '/' || *q == ' ') *q = '_'; }
+static void live_lg_raw(const char *log, char *o, size_t n) { size_t k = 0; for (; *log && k + 3 < n; log++) if (*log == '/') { o[k++] = '%'; o[k++] = '4'; } else o[k++] = *log; snprintf(o + k, n - k, ".evtx"); }
 static void parse_evtx_all(void) {
   static char names[4000][PM]; int n = 0; char root[PM], od[PM]; snprintf(root, sizeof root, "%s\\raw\\files", WORK); evtx_find(root, names, &n, 4000);
   if (!n) { item("PARSE-EVTX", "event logs parsed to CSV", "NOT_FOUND", "no .evtx copy to parse"); return; }
   if (no_space("PARSE-EVTX", "event logs parsed to CSV (every event, plus highlights)", 0)) return;
-  snprintf(od, sizeof od, "%s\\parsed", WORK); dir_make(od); snprintf(od, sizeof od, "%s\\parsed\\evtx", WORK); dir_make(od); int stopped = 0;
+  snprintf(od, sizeof od, "%s\\parsed", WORK); dir_make(od); snprintf(od, sizeof od, "%s\\parsed\\evtx", WORK); dir_make(od); int stopped = 0; uint64_t lastrec[NLIVE_LG]; memset(lastrec, 0, sizeof lastrec); unsigned long long added = 0;
   char hp[PM]; snprintf(hp, sizeof hp, "%s\\parsed\\events-highlights.csv", WORK); FILE *hf = fopen_u(hp, L"wb"); if (hf) fprintf(hf, "log,%s\n", EV_HEAD);
   evstat tot; memset(&tot, 0, sizeof tot); int files = 0, empty = 0;
-  for (int i = 0; i < n; i++) { if (STOP) { stopped = 2; break; } if (space_low(0)) { stopped = 1; break; } { char ss[160]; snprintf(ss, sizeof ss, "Reading the event logs (%d of %d)", i + 1, n); lock_out(); snprintf(STEP, sizeof STEP, "%s", ss); unlock_out(); } const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i]; char csvp[PM]; snprintf(csvp, sizeof csvp, "%s\\parsed\\evtx\\%s.csv", WORK, bn); if (exists(csvp)) snprintf(csvp, sizeof csvp, "%s\\parsed\\evtx\\%04d_%s.csv", WORK, i, bn);   /* same file name in two folders: keep both */
+  for (int i = 0; i < n; i++) { if (STOP) { stopped = 2; break; } if (space_low(0)) { stopped = 1; break; } { char ss[160]; snprintf(ss, sizeof ss, "Reading the event logs (%d of %d)", i + 1, n); lock_out(); snprintf(STEP, sizeof STEP, "%s", ss); unlock_out(); } static char lo[100000]; const char *full = long_orig(names[i], lo, sizeof lo) ? lo : names[i], *bn = strrchr(full, '\\'); bn = bn ? bn + 1 : full; now_file(full, 0); char csvp[PM]; snprintf(csvp, sizeof csvp, "%s\\parsed\\evtx\\%s.csv", WORK, bn); if (exists(csvp)) snprintf(csvp, sizeof csvp, "%s\\parsed\\evtx\\%04d_%s.csv", WORK, i, bn);   /* same file name in two folders: keep both */
     FILE *o = fopen_u(csvp, L"wb"); if (!o) continue; fprintf(o, "%s\n", EV_HEAD); evstat st; memset(&st, 0, sizeof st); evtx_one(names[i], o, hf, bn, &st); fclose(o);
+    for (size_t q = 0; q < NLIVE_LG; q++) { char rn[300]; live_lg_raw(LIVE_LG[q], rn, sizeof rn); if (!_stricmp(rn, bn) && st.newest > lastrec[q]) lastrec[q] = st.newest; }
     if (!st.events) empty++; tot.events += st.events; tot.chunks += st.chunks; tot.bad_chunks += st.bad_chunks; tot.bad_records += st.bad_records; tot.tail_records += st.tail_records; files++; }
+  for (size_t q = 0; q < NLIVE_LG && hf && !stopped; q++) { char fn[300], lp[2 * PM], ln[400]; live_lg_file(LIVE_LG[q], fn, sizeof fn); snprintf(lp, sizeof lp, "%s\\live\\events-last-hour\\%s.evtx", WORK, fn); if (strlen(lp) >= PM || !exists(lp)) continue;
+    live_lg_raw(LIVE_LG[q], ln, 300); snprintf(ln + strlen(ln), sizeof ln - strlen(ln), " (live export)"); evstat st; memset(&st, 0, sizeof st); st.after = lastrec[q]; evtx_one(lp, NULL, hf, ln, &st); added += st.added; }
   if (hf) fclose(hf);
-  char d[360]; snprintf(d, sizeof d, "%d logs, %llu events in parsed\\evtx\\*.csv (%d logs without events), highlights in parsed\\events-highlights.csv; skipped: %llu damaged records, %llu damaged chunks; %llu incomplete trailing records (log was being written during the copy)",
+  char d[460]; snprintf(d, sizeof d, "%d logs, %llu events in parsed\\evtx\\*.csv (%d logs without events), highlights in parsed\\events-highlights.csv; skipped: %llu damaged records, %llu damaged chunks; %llu incomplete trailing records (log was being written during the copy)",
     files, (unsigned long long)tot.events, empty, (unsigned long long)tot.bad_records, (unsigned long long)tot.bad_chunks, (unsigned long long)tot.tail_records);
+  if (added) { size_t L = strlen(d); snprintf(d + L, sizeof d - L, "; %llu newer events from the live export added to the highlights", added); }
   if (stopped == 1) { size_t L = strlen(d); snprintf(d + L, sizeof d - L, "; NO_SPACE: stopped"); }
   item("PARSE-EVTX", "event logs parsed to CSV (every event, plus highlights)", stopped ? "PARTIAL" : tot.events ? (tot.bad_records || tot.bad_chunks ? "PARTIAL" : "OK") : "EMPTY", d);
 }

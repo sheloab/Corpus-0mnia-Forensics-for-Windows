@@ -93,13 +93,12 @@ static void live_smb(void) {
 /* Windows keeps the newest events in memory for a minute or more before they reach the .evtx file on the disk, so the raw copy can miss them.
    The last hour of the main logs is therefore also exported through the event log service, into its own folder (never mixed with the raw copies). */
 static void live_events(void) {
-  static const char *LG[] = { "Security", "System", "Application", "Microsoft-Windows-PowerShell/Operational", "Microsoft-Windows-SMBServer/Security", "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational", "Microsoft-Windows-TaskScheduler/Operational", "Microsoft-Windows-Windows Defender/Operational" };
   char d[PM], sr[PM], ex[PM], oc[PM]; wchar_t w[PM]; GetWindowsDirectoryW(w, PM); w2u(w, sr, sizeof sr); snprintf(ex, sizeof ex, "%s\\System32\\wevtutil.exe", sr);
   if (!exists(ex)) { item("LIVE-EVT", "newest events (last hour), exported live", "NOT_FOUND", "wevtutil.exe is not on this Windows version (needs Vista/2008 or newer)"); return; }
   snprintf(d, sizeof d, "%s\\live\\events-last-hour", WORK); dir_make(d); snprintf(oc, sizeof oc, "%s\\wevtutil.txt", d); int ok = 0, bad = 0; unsigned long long ev = 0;
-  for (size_t i = 0; i < sizeof LG / sizeof LG[0] && !STOP; i++) { char fn[300], cmd[4 * PM], o[2 * PM], c[2 * PM]; DWORD rc = 1; snprintf(fn, sizeof fn, "%s", LG[i]); for (char *q = fn; *q; q++) if (*q == '/' || *q == ' ') *q = '_';
+  for (size_t i = 0; i < NLIVE_LG && !STOP; i++) { char fn[300], cmd[4 * PM], o[2 * PM], c[2 * PM]; DWORD rc = 1; live_lg_file(LIVE_LG[i], fn, sizeof fn);
     snprintf(o, sizeof o, "%s\\%s.evtx", d, fn); snprintf(c, sizeof c, "%s\\%s.csv", d, fn); if (strlen(o) >= PM) { bad++; continue; }
-    snprintf(cmd, sizeof cmd, "\"%s\" epl \"%s\" \"%s\" \"/q:*[System[TimeCreated[timediff(@SystemTime) <= 3600000]]]\"", ex, LG[i], o);
-    if (run(cmd, oc, NULL, 120, &rc) == 0 && rc == 0 && exists(o)) { FILE *f = fopen_u(c, L"wb"); if (f) { fprintf(f, "%s\n", EV_HEAD); evstat st; memset(&st, 0, sizeof st); evtx_one(o, f, NULL, "", &st); fclose(f); ev += st.events; } ok++; } else { bad++; logf_("LIVE-EVT: %s could not be exported (exit %lu); the log may not exist on this system", LG[i], (unsigned long)rc); } }
+    snprintf(cmd, sizeof cmd, "\"%s\" epl \"%s\" \"%s\" \"/q:*[System[TimeCreated[timediff(@SystemTime) <= 3600000]]]\"", ex, LIVE_LG[i], o);
+    if (run(cmd, oc, NULL, 120, &rc) == 0 && rc == 0 && exists(o)) { FILE *f = fopen_u(c, L"wb"); if (f) { fprintf(f, "%s\n", EV_HEAD); evstat st; memset(&st, 0, sizeof st); evtx_one(o, f, NULL, "", &st); fclose(f); ev += st.events; } ok++; } else { bad++; logf_("LIVE-EVT: %s could not be exported (exit %lu); the log may not exist on this system", LIVE_LG[i], (unsigned long)rc); } }
   char t[200]; snprintf(t, sizeof t, "live\\events-last-hour: %d logs, %llu events (.evtx and .csv); %d logs not present or not readable", ok, ev, bad); item("LIVE-EVT", "newest events (last hour), exported live", ok ? "OK" : "FAILED", t);
 }

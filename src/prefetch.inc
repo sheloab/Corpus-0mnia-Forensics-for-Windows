@@ -52,12 +52,19 @@ static int pf_zero(const char *path) {   /* 1 = a 4096-byte block of the file is
   uint32_t n = 0; int z = 0; unsigned char *b = file_all(path, &n); if (!b) return 0;
   for (uint32_t i = 0; i < n && !z; i += 4096) { uint32_t e = n - i < 4096 ? n : i + 4096, k = i; while (k < e && !b[k]) k++; z = k == e; }
   free(b); return z; }
+static int pf_recent(const char *copy) {   /* 1 = Windows wrote the original file in the 2 minutes before the copy, or later: the copy can hold a part of the old content */
+  const char *r = strstr(copy, "\\raw\\files\\"); if (!r) return 0; r += 11; if (!r[0] || r[1] != '\\') return 0;
+  char live[PM]; snprintf(live, sizeof live, "%c:%s", r[0], r + 1); wchar_t w[PM]; WIN32_FILE_ATTRIBUTE_DATA l, c;
+  u2wp(live, w, PM); if (!GetFileAttributesExW(w, GetFileExInfoStandard, &l)) return 0;
+  u2wp(copy, w, PM); if (!GetFileAttributesExW(w, GetFileExInfoStandard, &c)) return 0;
+  uint64_t lt = ((uint64_t)l.ftLastWriteTime.dwHighDateTime << 32) | l.ftLastWriteTime.dwLowDateTime, ct = ((uint64_t)c.ftLastWriteTime.dwHighDateTime << 32) | c.ftLastWriteTime.dwLowDateTime;
+  return lt + 1200000000ULL >= ct; }
 static void parse_prefetch_all(void) {
   static char names[2000][PM]; int n = 0; char root[PM], od[PM], p[PM]; snprintf(root, sizeof root, "%s\\raw\\files", WORK); pf_find(root, names, &n, 2000);
   if (!n) { item("PARSE-PF", "Prefetch parsed to CSV", "NOT_FOUND", "no .pf copy to parse"); return; }
   snprintf(od, sizeof od, "%s\\parsed", WORK); dir_make(od); snprintf(p, sizeof p, "%s\\parsed\\prefetch.csv", WORK); FILE *o = fopen_u(p, L"wb"); if (!o) { item("PARSE-PF", "Prefetch parsed to CSV", "FAILED", "cannot write"); return; }
   fprintf(o, "file,exe_name,prefetch_hash,version,run_count,compressed,last_run_1,last_run_2,last_run_3,last_run_4,last_run_5,last_run_6,last_run_7,last_run_8,volumes,files_loaded_count,files_loaded\n"); int ok = 0, bad = 0, late = 0; char nm[400]; size_t nl = 0; nm[0] = 0;
-  for (int i = 0; i < n && !STOP; i++) { const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i]; if (pf_one(names[i], bn, o)) ok++; else { if (pf_zero(names[i])) late++; else bad++; if (nl < 240) nl += (size_t)snprintf(nm + nl, sizeof nm - nl, "%s%.120s", nl ? ", " : "", bn); } }
+  for (int i = 0; i < n && !STOP; i++) { const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i]; if (pf_one(names[i], bn, o)) ok++; else { if (pf_zero(names[i]) || pf_recent(names[i])) late++; else bad++; if (nl < 240) nl += (size_t)snprintf(nm + nl, sizeof nm - nl, "%s%.120s", nl ? ", " : "", bn); } }
   fclose(o); char d[900]; int k = snprintf(d, sizeof d, "parsed\\prefetch.csv, %d files parsed, %d not readable (unknown version or damaged)", ok, bad); if (late) snprintf(d + k, sizeof d - (size_t)k, "; %d written by Windows moments before the copy, content not completely on the disk yet", late);
   if (nl) { size_t q = strlen(d); snprintf(d + q, sizeof d - q, " (%s%s)", nm, bad + late > 1 && nl >= 240 ? ", ..." : ""); }
   item("PARSE-PF", "Prefetch files parsed to CSV (run counts, last 8 run times, volumes, files loaded)", ok ? (bad || late ? "PARTIAL" : "OK") : "FAILED", d);

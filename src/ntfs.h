@@ -65,6 +65,9 @@ int  ntfs_parse_entry(ntfs_vol *v, uint64_t rec, const uint8_t *buf, ntfs_entry 
 /* merge the attributes of an extension record (base_ref == e->rec) into e */
 int  ntfs_parse_entry_ext(ntfs_vol *v, const uint8_t *buf, ntfs_entry *e);
 /* stream name: NULL/"" = unnamed $DATA; "$J" etc for named streams (case-insensitive) */
+/* 1 = MFT record rec is in use and still has sequence number seq (the same file), 0 = the record is free or belongs to another file now, -1 = not
+ * readable. Always read from the disk, never from the block cache */
+int ntfs_same_file(ntfs_vol *v, uint64_t rec, uint16_t seq);
 int  ntfs_get_stream(ntfs_vol *v, uint64_t rec, const char *stream, ntfs_stream *s, char *err, size_t errlen);
 void ntfs_free_stream(ntfs_stream *s);
 /* read stream bytes [off, off+len) into buf (sparse = zeros, LZNT1 decompressed); returns bytes read or -1 */

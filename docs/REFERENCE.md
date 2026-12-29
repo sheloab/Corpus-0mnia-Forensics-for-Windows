@@ -40,6 +40,7 @@ Free space floor: 5 % of the output volume, at least 1 GB. Below it large items 
 |---|---|---|
 | `MEM-RAM` | RAM image with WinPmem (signed driver loaded for the dump, then removed) | `raw\memory\physmem.raw` |
 | `LIVE-*` | live state | `live\*.csv`, `live\shadow-copies.txt` |
+| `LIVE-SEC` | security products (antivirus, EDR) found on the system: product, maker, version, state, and how it was found | `live\security-products.csv` |
 | `LIVE-TIME` | time evidence: Windows Time service, time zone, time-change events, time-sync products | `live\` |
 | `LIVE-CTR` | Docker state; images and container filesystems only when the container question is answered Y | `live\` |
 | `LIVE-DB` | read-only queries of SQL Server (every instance), MySQL or MariaDB, PostgreSQL with the login you give; needs the client program of the database on the system | `live\db\*.txt` |
@@ -63,6 +64,7 @@ Free space floor: 5 % of the output volume, at least 1 GB. Below it large items 
 | `PARSE-PE` | every program file seen by `PARSE-SIGN` and `PARSE-UFILES`: sections with entropy, imports, exports, compile time, data after the last section. Names are left out for files with a valid Microsoft signature | `parsed\program-files.csv` |
 | `PARSE-SIGN` | digital signature (embedded or catalog), signer and hashes of every running program, service, driver and loaded library; checked offline, at most 45 minutes (with `PARSE-PE`) | `parsed\signatures.csv` |
 | `PARSE-UFILES` | Desktop, Downloads, Documents, Temp of every user, `Users\Public`, `Windows\Temp`: hashes, signature of programs, download address (Mark of the Web). Listed, not copied; files that exist only in the cloud are not opened; at most 200000 files or 45 minutes | `parsed\user-files.csv` |
+| `PARSE-ACC` | every local account: enabled, disabled or locked, password last set, last reset and by whom, created when and by whom, last logon, group rights; also accounts that the logs show as deleted | `parsed\accounts.csv`, `parsed\account-events.csv` |
 | `PARSE-RECYCLE` | Recycle Bin records: original path, size, time of deletion, account | `parsed\recycle-bin.csv` |
 | `PARSE-ANTIFOR` | indicators that traces were hidden: cleared logs (Security 1102, System 104), time changes, tiny log size, Prefetch/last-access switched off, Defender policy and exclusions, shadow copies, timestamp tampering, wiper tools | `parsed\antiforensics.csv`, `parsed\timestomp-candidates.csv` |
 | `PARSE-PROGS` | every executed program path (Amcache, ShimCache, BAM): where it lives and whether an installer registered it | `parsed\programs-analysis.csv` |
@@ -141,10 +143,11 @@ Files above `max_file_mb` (answers file, default 2048) are listed as skipped. Da
 | `live\` | live state as CSV |
 | `parsed\` | parser and analysis output (see the items above) |
 | `raw\files\<drive>\...` | collected files at their original paths |
+| `raw\files\<drive>\_long\` | files whose path would be too long for Windows programs, under a short name; `long-paths.csv` there has the original path |
 | `raw\mft\` | `$MFT`, `mft.csv`, bodyfile; `raw\usn\` USN journal; `raw\memory\` RAM image |
 | `hashes.csv` | SHA-256, MD5, size, last write of every file in the folder |
 | `items.csv`, `failures.csv`, `tools-used.csv`, `catalog.tsv`, `os-profile.tsv`, `c0f-run.log` | what was done, what failed, tools and their hashes, what the catalog contains, OS role and features, the log |
 | `report.txt`, `custody.txt` | collection report and chain-of-custody summary (also written next to the archive) |
 | `C0F Windows <HOST>-yyyymmdd hh-mm-ss.html` | the browsing report (see GUIDE.md, section 4) |
 
-Archive name: `<HOST>_<IP>_<DD-Mon-YYYY>_<HH-MM-SS>-<5 digits>_UTC<+hhmm>.7z`, next to it `.sha256`, `.report.txt`, `.custody.txt`. Password: the short host name unless set.
+Archive name: `<HOST>_<IP>_<DD-Mon-YYYY>_<HH-MM-SS>-<5 digits>_UTC<+hhmm>.7z`, next to it `.sha256`, `.report.txt`, `.custody.txt` and `C0F_<run ID>.support.log`. The archive holds one folder, `C0F_<run ID>`. Password: the short host name unless set.

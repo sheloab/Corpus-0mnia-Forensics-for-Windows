@@ -25,8 +25,9 @@
 #include "hash.h"
 #include "livemem.h"
 #include "copy.h"
+#include "progress.h"
 
-#define C0F_NTFS_VERSION "0.2.5"
+#define C0F_NTFS_VERSION "0.2.6"
 #define CHUNK (1u << 20)
 #define PATHMAX 32768
 
@@ -152,27 +153,54 @@ static int hash_file(const char *path, char sha[65], char md5[33], uint64_t *siz
   return rc;
 }
 
+/* tells c0f.exe which file is being read, before the reading starts: a file that hangs is seen by name (progress.h) */
+static c0f_prog *PG;
+static void prog_open(void) {
+  WCHAR n[80]; HANDLE m; DWORD k = GetEnvironmentVariableW(C0F_PROG_ENV, n, 80);
+  if (!k || k >= 80) return;
+  m = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, n); if (!m) return;
+  PG = (c0f_prog *)MapViewOfFile(m, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof *PG); CloseHandle(m);
+  if (PG && PG->magic != C0F_PROG_MAGIC) { UnmapViewOfFile(PG); PG = NULL; }
+}
+static void prog_file(const char *drv, const char *path, const char *stream) {   /* path NULL = no file at the moment */
+  if (!PG) return;
+  InterlockedIncrement(&PG->seq);
+  if (path) snprintf(PG->path, sizeof PG->path, "%.2s%s%s%s%s", drv, path[0] == '\\' ? "" : "\\", path, stream && *stream ? ":" : "", stream && *stream ? stream : ""); else PG->path[0] = 0;
+  PG->size_lo = PG->size_hi = -1; PG->done_lo = PG->done_hi = 0;
+  InterlockedIncrement(&PG->seq);
+}
+static void prog_bytes(uint64_t size, uint64_t done) {
+  if (!PG) return;
+  InterlockedIncrement(&PG->seq);
+  PG->size_lo = (LONG)(DWORD)size; PG->size_hi = (LONG)(DWORD)(size >> 32); PG->done_lo = (LONG)(DWORD)done; PG->done_hi = (LONG)(DWORD)(done >> 32);
+  InterlockedIncrement(&PG->seq);
+}
+
+typedef struct { HANDLE h; copy_result *res; } outctx;
 static int write_h(void *ctx, const void *buf, size_t len) {
-  DWORD put = 0;
-  return !WriteFile(*(HANDLE *)ctx, buf, (DWORD)len, &put, NULL) || put != len;
+  DWORD put = 0; outctx *o = (outctx *)ctx;
+  if (!WriteFile(o->h, buf, (DWORD)len, &put, NULL) || put != len) return 1;
+  prog_bytes(o->res->size, o->res->skipped + o->res->written + len);
+  return 0;
 }
 
 static int WAIT_LEFT = 60;   /* seconds this run may still wait for files that Windows is writing */
 /* stream rec[:stream] -> file, hashed; then the written file is read back and compared */
 static int copy_to_file(ntfs_vol *v, uint64_t rec, const char *stream, const char *out, int usn, copy_result *res,
                         char *err, size_t errlen) {
-  WCHAR *w = longw(out); HANDLE h; char sha2[65], md52[33]; uint64_t sz2 = 0; int r, waited = 0;
+  WCHAR *w = longw(out); HANDLE h; outctx oc; char sha2[65], md52[33]; uint64_t sz2 = 0; int r, waited = 0;
   memset(res, 0, sizeof *res);
   if (!w) { snprintf(err, errlen, "out of memory"); return -1; }
   h = CreateFileW(w, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
   free(w);
   if (h == INVALID_HANDLE_VALUE) { snprintf(err, errlen, "cannot create output (error %lu)", GetLastError()); return -1; }
-  r = c0f_copy_stream(v, rec, stream, usn, write_h, &h, res, err, errlen);
+  oc.h = h; oc.res = res;
+  r = c0f_copy_stream(v, rec, stream, usn, write_h, &oc, res, err, errlen);
   /* written moments ago: Windows records the place on the disk within seconds. Read the record again (never from the block cache),
    * at most 20 seconds per file and 60 seconds per run; after that the file is reported as not copied. */
   while (r == COPY_NOT_ON_DISK && waited < 20 && WAIT_LEFT > 0) {
     Sleep(2000); waited += 2; WAIT_LEFT -= 2; v->rc_len = 0;
-    r = c0f_copy_stream(v, rec, stream, usn, write_h, &h, res, err, errlen);
+    r = c0f_copy_stream(v, rec, stream, usn, write_h, &oc, res, err, errlen);
   }
   if (!FlushFileBuffers(h) && !r) { snprintf(err, errlen, "flush error %lu", GetLastError()); r = -1; }
   if (!CloseHandle(h) && !r) { snprintf(err, errlen, "close error %lu", GetLastError()); r = -1; }
@@ -184,6 +212,56 @@ static int copy_to_file(ntfs_vol *v, uint64_t rec, const char *stream, const cha
   }
   if (waited) snprintf(err, errlen, "read again after %d s: Windows was still writing this file", waited);
   return 0;
+}
+
+#define GONE "deleted or replaced during the run: its file record belongs to another file now"
+#define LATE "the file was written moments before the copy: its place on the disk is not recorded in the MFT yet"
+/* the record of a file as Windows knows it now (only the attributes are opened: this works for locked files too) */
+static int live_record(const char *drv, const char *path, uint64_t *rec, uint16_t *seq) {
+  char *full; WCHAR *w; HANDLE h; BY_HANDLE_FILE_INFORMATION bi; int ok; size_t l = strlen(drv) + strlen(path) + 2;
+  if (!drv[0] || drv[1] != ':' || drv[2]) return -1;                       /* an image or a snapshot: nothing can change there */
+  full = (char *)malloc(l); if (!full) return -1;
+  snprintf(full, l, "%s%s%s", drv, path[0] == '\\' || path[0] == '/' ? "" : "\\", path);
+  w = longw(full); free(full); if (!w) return -1;
+  h = CreateFileW(w, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                  FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  free(w); if (h == INVALID_HANDLE_VALUE) return -1;
+  ok = GetFileInformationByHandle(h, &bi) && !(bi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY); CloseHandle(h);
+  if (!ok) return -1;
+  *rec = ((uint64_t)(bi.nFileIndexHigh & 0xFFFF) << 32) | bi.nFileIndexLow; *seq = (uint16_t)(bi.nFileIndexHigh >> 16);
+  return 0;
+}
+static void drop_file(const char *out) { WCHAR *w = longw(out); if (w) { DeleteFileW(w); free(w); } }
+/* copies the file that was found at the start of the run. A program can delete or replace it before its turn comes, and NTFS then gives the
+ * record to another file: without this check the content of that other file would be stored under this name. */
+static int copy_checked(ntfs_vol *v, const mft_index *ix, const char *drv, const char *path, uint64_t rec, const char *stream, const char *out,
+                        int usn, copy_result *res, char *err, size_t errlen) {
+  uint16_t seq = rec < ix->n ? ix->seq[rec] : 0; int r = -1, again = 0, same = ntfs_same_file(v, rec, seq), tries;
+  memset(res, 0, sizeof *res); snprintf(err, errlen, "%s", GONE);
+  for (tries = 0; tries < 3; tries++) {
+    uint64_t r2; uint16_t s2;
+    if (!same) {
+      int waited = 0;
+      if (live_record(drv, path, &rec, &seq)) { snprintf(err, errlen, "%s", GONE); return -1; }
+      again = 1;
+      while ((same = ntfs_same_file(v, rec, seq)) == 0 && rec < v->nrec && waited < 20 && WAIT_LEFT > 0) {   /* the new record is not on the disk yet */
+        Sleep(1000); waited++; WAIT_LEFT--;
+        if (live_record(drv, path, &rec, &seq)) { snprintf(err, errlen, "%s", GONE); return -1; }
+      }
+      if (!same) { snprintf(err, errlen, "%s", LATE); return -1; }
+    }
+    err[0] = 0; r = copy_to_file(v, rec, stream, out, usn, res, err, errlen);
+    if (r && !stream && !strcmp(err, "stream not found") && tries < 2 && WAIT_LEFT > 1) {   /* a new file whose content is not in its record yet */
+      drop_file(out); Sleep(2000); WAIT_LEFT -= 2; same = ntfs_same_file(v, rec, seq); continue; }
+    if (ntfs_same_file(v, rec, seq) != 0) break;                           /* still the same file after the copy: the content belongs to this name */
+    if (live_record(drv, path, &r2, &s2)) {                                /* deleted while it was copied: this copy is the only one left */
+      if (!r) snprintf(err, errlen, "the file was deleted while it was copied: its content can be incomplete");
+      return r; }
+    if (tries == 2) { if (!r) snprintf(err, errlen, "the file was replaced while it was copied, 3 times: its content can be mixed"); return r; }
+    drop_file(out); same = 0;                                              /* replaced while it was copied: take the present file */
+  }
+  if (!r && again) { size_t l = strlen(err); snprintf(err + l, errlen - l, "%sthe file was replaced during the run: this is the present one", l ? "; " : ""); }
+  return r;
 }
 
 static void csvq(FILE *f, const char *s) {
@@ -226,8 +304,9 @@ static int cmd_copy(const char *drv, const char *path, const char *out, const ch
   rec = mft_find(&ix, path);
   if (rec == (uint64_t)-1) { fprintf(stderr, "not found: %s\n", path); mft_index_free(&ix); return 1; }
   usn = stream && !strcmp(stream, "$J");
+  prog_file(drv, path, stream);
   if (exists_u8(out)) { fprintf(stderr, "output exists, not overwritten: %s\n", out); mft_index_free(&ix); return 1; }
-  if (copy_to_file(&V, rec, stream, out, usn, &res, err, sizeof err)) {
+  if (copy_checked(&V, &ix, drv, path, rec, stream, out, usn, &res, err, sizeof err)) {
     fprintf(stderr, "copy failed: %s\n", err); mft_index_free(&ix); return 1;
   }
   printf("%s%s%s%s -> %s\nsize=%llu skipped_sparse=%llu\nsha256=%s\nmd5=%s\n", drv, path, stream ? ":" : "", stream ? stream : "",
@@ -326,10 +405,12 @@ static void mkdirs_for(const char *file) {
 /* A7: long original paths are stored as raw\files\<drive>\_long\<folder id>\<original name>; _long\long-paths.csv keeps the
  * original path, stream, size and SHA-256, so the collection stays usable with Explorer, 7-Zip and browsers (260-character limit).
  * The folder id is a hash of the original folder: files of one folder stay together (hive + .LOG1/.LOG2, logins.json + key4.db)
- * and keep their names, which the parsers need. Only a name above RAW_NAME_MAX is cut, and it keeps its extension. */
-#define RAW_DIR_MAX 90
-#define RAW_REL_MAX 150
-#define RAW_NAME_MAX 100
+ * and keep their names, which the parsers need. Only a name above RAW_NAME_MAX is cut: it keeps its extension and gets a
+ * mark made from the whole name, so two long names with the same beginning stay apart.
+ * The limit is low on purpose: the analyst extracts the archive into a folder that adds its own length. */
+#define RAW_DIR_MAX 80
+#define RAW_REL_MAX 100
+#define RAW_NAME_MAX 75
 static int is_long(const listctx *c, const char *path, const char *out) {
   const char *b = strrchr(path, '\\'); size_t dir = b ? (size_t)(b - path) : 0;
   return dir > RAW_DIR_MAX || strlen(out) - strlen(c->outdir) - 1 > RAW_REL_MAX;
@@ -342,9 +423,11 @@ static int short_out(listctx *c, const char *path, const char *stream, char *out
   l = strlen(base);
   if (l <= RAW_NAME_MAX) memcpy(sp + k, base, l + 1);
   else {
-    size_t keep; ext = strrchr(base, '.'); e = ext ? strlen(ext) : 0; if (e > 16) e = 0;
-    keep = RAW_NAME_MAX - e; while (keep && ((unsigned char)base[keep] & 0xC0) == 0x80) keep--;   /* do not cut inside a UTF-8 character */
-    memcpy(sp + k, base, keep); memcpy(sp + k + keep, base + l - e, e + 1);
+    size_t keep; char mark[12]; uint32_t nh = 2166136261u; for (p = base; *p; p++) nh = (nh ^ (unsigned char)*p) * 16777619u;
+    snprintf(mark, sizeof mark, "~%06lx", (unsigned long)(nh & 0xFFFFFFu));
+    ext = strrchr(base, '.'); e = ext ? strlen(ext) : 0; if (e > 16) e = 0;
+    keep = RAW_NAME_MAX - 7 - e; while (keep && ((unsigned char)base[keep] & 0xC0) == 0x80) keep--;   /* do not cut inside a UTF-8 character */
+    memcpy(sp + k, base, keep); memcpy(sp + k + keep, mark, 7); memcpy(sp + k + keep + 7, base + l - e, e + 1);
   }
   return out_name(c->outdir, c->drv, sp, stream, out, n);
 }
@@ -358,8 +441,8 @@ static void copy_one(listctx *c, uint64_t rec, const char *path, const char *str
   if ((longp && short_out(c, path, stream, out, PATHMAX)) || unique_name(out, PATHMAX)) {
     log_line(c->lg, c->drv, path, stream, "", "FAIL", 0, 0, "", "", "output path too long"); c->fails++; free(out); return;
   }
-  mkdirs_for(out);
-  if (copy_to_file(&V, rec, stream, out, usn, &res, err, sizeof err)) {
+  mkdirs_for(out); prog_file(c->drv, path, stream);
+  if (copy_checked(&V, c->ix, c->drv, path, rec, stream, out, usn, &res, err, sizeof err)) {
     log_line(c->lg, c->drv, path, stream, out, "FAIL", res.written, res.skipped, "", "", err); c->fails++;
   } else {
     log_line(c->lg, c->drv, path, stream, out, "OK", res.written, res.skipped, res.sha256, res.md5, err); c->oks++;
@@ -392,6 +475,7 @@ static int cmd_list(const char *drv, const char *listfile, const char *outdir, c
   if (newlog) fputs("time_utc,volume,path,stream,output,status,bytes,skipped_sparse_bytes,sha256,md5,error\n", lg);
   { char tn[64]; snprintf(tn, sizeof tn, "(tool) c0f-ntfs %s", C0F_NTFS_VERSION);   /* one TOOL row per run */
     log_line(lg, drv, tn, NULL, SELF_PATH, "TOOL", SELF_SIZE, 0, SELF_SHA, SELF_MD5, strcmp(SELF_SHA, "UNKNOWN") ? "" : "cannot read own program file"); }
+  prog_file(drv, "\\$MFT (reading the file table)", NULL);
   if (build_index(&V, &ix)) { fclose(lf); fclose(lg); return 3; }
   memset(&c, 0, sizeof c); c.drv = drv; c.outdir = outdir; c.lg = lg; c.ix = &ix;
   snprintf(c.lp_name, sizeof c.lp_name, "%s\\%c\\_long\\long-paths.csv", outdir, drv[0]);
@@ -442,7 +526,7 @@ static int cmd_mft(const char *drv, const char *outdir) {
   snprintf(p, PATHMAX, "%s\\%c_$MFT", outdir, drv[0]);
   if (unique_name(p, PATHMAX)) { free(p); free(mp); return 1; }
   strcpy(mp, p);
-  mkdirs_for(p);
+  mkdirs_for(p); prog_file(drv, "\\$MFT", NULL);
   if (copy_to_file(&V, 0, NULL, p, 0, &res, err, sizeof err)) { fprintf(stderr, "$MFT copy failed: %s\n", err); free(p); free(mp); return 1; }
   printf("$MFT -> %s\nsize=%llu\nsha256=%s\nmd5=%s\n", p, (unsigned long long)res.written, res.sha256, res.md5);
   w = longw(p);
@@ -451,6 +535,7 @@ static int cmd_mft(const char *drv, const char *outdir) {
   if (fc.h == INVALID_HANDLE_VALUE || ntfs_open_mft_copy(&mv, file_read, &fc, res.written, V.rec_size, V.cluster_size, V.upcase)) {
     fprintf(stderr, "cannot open the $MFT copy for parsing\n"); if (fc.h != INVALID_HANDLE_VALUE) CloseHandle(fc.h); free(p); free(mp); return 1;
   }
+  prog_file(drv, "\\$MFT (reading the copy, writing mft.csv)", NULL);
   if (build_index(&mv, &ix)) { CloseHandle(fc.h); ntfs_close(&mv); free(p); free(mp); return 3; }
   snprintf(p, PATHMAX, "%s\\%c_mft.csv", outdir, drv[0]); unique_name(p, PATHMAX); csv = wfopen_u8(p, "wb");
   snprintf(p, PATHMAX, "%s\\%c_mft.bodyfile", outdir, drv[0]); unique_name(p, PATHMAX); bf = wfopen_u8(p, "wb");
@@ -490,7 +575,7 @@ int wmain(int argc, wchar_t **wargv) {
     fprintf(stderr, "c0f-ntfs %s - raw read-only NTFS copier\nusage: c0f-ntfs info|copy|list|mft|usn X: ...\n       c0f-ntfs memscan|handles|kernel <output folder>\n", C0F_NTFS_VERSION);
     return 2;
   }
-  self_id();
+  self_id(); prog_open();
   printf("tool=c0f-ntfs version=%s sha256=%s md5=%s exe=%s\n", C0F_NTFS_VERSION, SELF_SHA, SELF_MD5, SELF_PATH);
   if (!strcmp(argv[1], "memscan") || !strcmp(argv[1], "handles") || !strcmp(argv[1], "kernel")) livemem_cmd(argv[1], argv[2]);   /* no volume needed */
   if (open_volume(argv[2])) return 3;

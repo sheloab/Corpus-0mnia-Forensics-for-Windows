@@ -7,14 +7,15 @@ static void json_esc(char *o, size_t n, const char *s) {
   o[k] = 0;
 }
 static void write_report(void) {
-  char src[PM], dst[PM], meta[2400], h[200], st[64], fn[PM], hc[300], hi[1000]; SYSTEMTIME t; GetLocalTime(&t);
+  char src[PM], dst[PM], meta[3200], tm[500] = "", h[200], st[64], fn[PM], hc[300], hi[1000]; SYSTEMTIME t; GetLocalTime(&t);
   snprintf(src, sizeof src, "%s\\report-viewer.html", KIT); uint32_t len = 0; unsigned char *b = small_file(src, &len);
   if (!b) { item("REPORT-HTML", "HTML report (browse the collection)", "FAILED", "report-viewer.html is missing from the kit"); return; }
   const char *ph = "/*C0F-META*/{\"os\":\"\",\"host\":\"\",\"started\":\"\",\"case\":\"\",\"kit\":\"\"}"; char *at = strstr((char *)b, ph);
   if (!at) { free(b); item("REPORT-HTML", "HTML report (browse the collection)", "FAILED", "metadata placeholder not found in report-viewer.html"); return; }
   json_esc(h, sizeof h, HOST); snprintf(st, sizeof st, "%04d-%02d-%02d %02d:%02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
   json_esc(hc, sizeof hc, CASE_ID); json_esc(hi, sizeof hi, INCIDENT);
-  snprintf(meta, sizeof meta, "/*C0F-META*/{\"os\":\"windows\",\"host\":\"%s\",\"started\":\"%s\",\"case\":\"%s\",\"incident\":\"%s\",\"kit\":\"c0f.exe %s\"}", h, st, hc, hi, C0F_VERSION);
+  for (int i = 0; i < SG_REP; i++) { size_t k = strlen(tm); snprintf(tm + k, sizeof tm - k, "%s[\"%s\",%lld]", k ? "," : "", SG_NAME[i], SG_STATE[i] == 1 ? (long long)(SG_MS[i] / 1000) : -1LL); }   /* seconds of the stages before the report; -1 = not run */
+  snprintf(meta, sizeof meta, "/*C0F-META*/{\"os\":\"windows\",\"host\":\"%s\",\"started\":\"%s\",\"case\":\"%s\",\"incident\":\"%s\",\"kit\":\"c0f.exe %s\",\"run\":\"%s\",\"times\":[%s]}", h, st, hc, hi, C0F_VERSION, RUNID, tm);
   size_t pl = strlen(ph), ml = strlen(meta); size_t tail = (size_t)len - (size_t)(at - (char *)b) - pl;
   snprintf(fn, sizeof fn, "C0F Windows %s-%04d%02d%02d %02d-%02d-%02d.html", HOST, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
   for (char *q = fn; *q; q++) if (*q == '/' || *q == '\\' || *q == ':' || *q == '*' || *q == '?' || *q == '"' || *q == '<' || *q == '>' || *q == '|') *q = '_';

@@ -74,7 +74,7 @@ keeps locked (registry hives, event logs, `$MFT`, `$UsnJrnl`, `pagefile.sys`) ca
 
 *A real run on a Windows Server 2022 volume: [docs/DEMO.md](docs/DEMO.md) has the full transcript.*
 
-**Tested on:** Windows Server 2022 (real volume, both programs) and Wine. On Server 2022 copies equal Windows' own SHA-256
+**Tested on:** Windows Server 2022 and 2012 R2, Windows 11, Windows 10 32-bit (both programs, real volumes) and Wine. On Server 2022 copies equal Windows' own SHA-256
 for normal files, hard links, sparse files, alternate data streams, Unicode names and a 334-character path;
 locked registry hives, event logs and `pagefile.sys` copy.
 
@@ -85,6 +85,8 @@ One folder, one command, own trusted static programs, no dependency on the progr
 * catalog-driven collection in order of volatility, per-item time limit, failures and not-collected lists, chain of custody, tools-used list, disk-space estimate before the run
 * RAM image first (WinPmem; question 1 skips it), then live data: processes, modules, injected code, open handles, network (IPv4 and IPv6), SMB sessions and shares, services, scheduled tasks, WMI subscriptions, drives, users, registry values, updates, BitLocker, Defender, installed programs
 * raw copy (through the raw NTFS reader, so locked files work) of registry hives with transaction logs, event logs (all `.evtx` files, original plus parsed CSV), Prefetch, LNK and Jump Lists, SRUM, browser data, WebCache, Windows Search, scheduled tasks, WMI, PowerShell history, and of IIS, SQL Server, MySQL, MariaDB, PostgreSQL, MongoDB, web-application, Docker and Kubernetes files where present
+* accounts in one table: enabled, disabled or locked, password set and reset, created when and by whom; security products (antivirus, EDR) with version
+* a clock from `YES` to the end, a progress bar with the file C0F works on, and two logs: the evidence log in the archive and a support log without host name, address, users and case, to send when something went wrong
 * parsers, with the raw copy kept beside them: event logs (all `.evtx` files, original plus parsed CSV), Prefetch, offline registry (UserAssist, BAM, ShimCache, Amcache), `$MFT` listing, USN journal, browser password keys
 * analysis: anti-forensics indicators and installed-versus-portable program analysis (leads for the analyst, not proof)
 * a per-run HTML report (`C0F Windows <HOST>-yyyymmdd hh-mm-ss.html`) inside the archive for browsing the collected files like a file explorer, including browser history, downloads, saved passwords and cookies (readable for accounts that are logged on during the run; what cannot be opened is marked `NOT decrypted` with the reason)

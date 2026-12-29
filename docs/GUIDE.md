@@ -35,7 +35,7 @@ A dry run verifies the kit, shows the warning screen and the space estimate, and
 
       Corpus-0mnia Forensics
       Windows live-response evidence collector
-      C0F 0.4.0  |  kit: C:\kit4\C0F-KIT  |  arch: x86_64
+      C0F 0.4.1  |  kit: C:\kit4\C0F-KIT  |  arch: x86_64
 
     [C0F] Verifying kit integrity (signature + SHA-256 of every file) ...
     [C0F] KIT INTEGRITY: VERIFIED but NOT the official C0F release key (own build); 16 files match
@@ -69,7 +69,7 @@ A finished run prints one line per step and a summary:
     [C0F] REPORT-HTML  OK         HTML report (browse the collection)
      [C0F] COLLECTION FINISHED - status: COMPLETE
 
-Next to the output folder you get `<HOST>_<IP>_<date>_<time>-<5 digits>_UTC<offset>.7z` (AES-256, file names encrypted, password = the real short host name), its `.sha256`, a readable `.report.txt` and the `.custody.txt`. Check the archive hash against the `.sha256` file and the custody file before you leave the system.
+Next to the output folder you get `<HOST>_<IP>_<date>_<time>-<5 digits>_UTC<offset>.7z` (AES-256, file names encrypted, password = the real short host name), its `.sha256`, a readable `.report.txt`, the `.custody.txt` and `C0F_<run ID>.support.log`, the log to send when C0F has a problem (no host name, address, user name or password in it). Inside the archive is one folder, `C0F_<run ID>`. Check the archive hash against the `.sha256` file and the custody file before you leave the system.
 
 **Integrity check in the HTML report.** When you open the report and load the extracted collection folder, the page re-computes the SHA-256 of every file and compares it with `hashes.csv`. A clean run shows a green "Integrity check passed". If any file was changed, is missing, or is not listed, a red warning names it ("CHANGED since collected"), and the file can still be opened and read. The check also compares `hashes.csv` itself with the value recorded in `custody.txt`. It runs in your browser only; nothing is sent anywhere.
 
@@ -86,7 +86,8 @@ Every run writes one report into the archive: `C0F Windows <HOST>-yyyymmdd hh-mm
 Views:
 
 - **Collection**: the folders as stored.  **File system**: only the files that were collected, at their original paths (`C:\Windows\System32\config\SAM`), as a directory listing with size, time, status and SHA-256. A file that the run recorded but that is no longer in the folder shows as **MISSING** with its recorded path, size, times and hashes.
-- **Artifacts**: missing files, web history, downloads, saved logins, the MFT listing, the parsed tables (events, UserAssist, BAM, ShimCache, Amcache, Prefetch, registry, programs, accounts, services, processes, network), the anti-forensics indicators, and a credential search.
+- **Search**: a list of every file whose name or original path holds the text, with **open** and **show in folder**. The text inside files is not searched.
+- **Artifacts** (sort by subject, A-Z or Z-A): missing files, accounts, web history, downloads, saved logins, database accounts and sessions, the MFT listing, the parsed tables (events, UserAssist, BAM, ShimCache, Amcache, Prefetch, registry, programs, accounts, services, processes, network), the anti-forensics indicators, and a credential search.
 - File views: text, table (sortable, filterable), hex, image and a read-only SQLite browser. The bottom bar shows the full path, size, times, SHA-256 (with a "verify against file" button) and the original location.
 
 Saved browser passwords are shown in full, not masked. Firefox passwords are decrypted from the collected `key4.db` when the profile has no primary password. Chromium passwords are decrypted with the key that `c0f.exe` exported with Windows DPAPI at collection time; this works for every account that is **logged on** during the run. The passwords and cookies of accounts that are not logged on show as `NOT decrypted` together with the reason. Cookies are shown the same way. Chrome app-bound (v20) passwords cannot be decrypted. Automatic decryption and the credential search are best-effort and can be inaccurate or incomplete: confirm every result against the original system.

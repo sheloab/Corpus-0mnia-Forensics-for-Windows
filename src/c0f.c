@@ -1,7 +1,8 @@
-/* c0f.exe - C0F for Windows launcher and core (version 0.3.1).
+/* c0f.exe - C0F for Windows launcher and core.
  * Verifies the kit, shows the warning screen, collects, writes report/custody/hashes, builds the encrypted archive.
  * Archive name and password follow C0F Linux exactly:
  *   <HOST>_<IP>_<DD-Mon-YYYY>_<HH-MM-SS>-<5 digit fraction>_UTC<+hhmm>.7z, default password = short host name.
+ * Inside the archive the folder has a short neutral name, C0F_<run ID>: it leaves room for long file paths after extracting.
  * Raw NTFS copies come from c0f-ntfs (separate program in the kit); live data comes from Windows APIs, never from cmd.exe.
  * SPDX-License-Identifier: MIT OR GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
@@ -20,8 +21,9 @@
 #include <stdint.h>
 #include "hash.h"
 #include "iphlp2.h"
+#include "progress.h"
 
-#define C0F_VERSION "0.4.0"
+#define C0F_VERSION "0.4.1"
 #define OFFICIAL_KEY "RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p"
 #define PM 1040
 #define ITEM_LIMIT_SEC 1800
@@ -55,11 +57,12 @@ static void u2wp(const char *u, wchar_t *w, int n) {
   if (f[0] == L'\\' && f[1] == L'\\') _snwprintf(w, n, L"\\\\?\\UNC\\%ls", f + 2); else _snwprintf(w, n, L"\\\\?\\%ls", f);
 }
 static char EARLYLOG[16384];
+#include "support.inc"
 #include "diag.inc"
 static LONG WINAPI crash_filter(EXCEPTION_POINTERS *e) {
   /* last resort: say what happened and where the data is; the working folder is left as it is */
-  fprintf(stderr, "\n[C0F] UNEXPECTED ERROR 0x%08lX. Everything collected so far is kept in the output folder; see c0f-run.log.\n", (unsigned long)e->ExceptionRecord->ExceptionCode);
-  if (LOGF) { fprintf(LOGF, "[C0F] UNEXPECTED ERROR 0x%08lX at %p; run stopped here, collected data kept\n", (unsigned long)e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress); fflush(LOGF); }
+  fprintf(stderr, "\n[C0F] UNEXPECTED ERROR 0x%08lX. Everything collected so far is kept in the output folder; see c0f-run.log and the support log.\n", (unsigned long)e->ExceptionRecord->ExceptionCode);
+  FILE *lf[2] = { LOGF, SUPF }; for (int i = 0; i < 2; i++) if (lf[i]) { fprintf(lf[i], "[C0F] UNEXPECTED ERROR 0x%08lX at %p in step \"%s\"; run stopped here, collected data kept\n", (unsigned long)e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress, STEP); fflush(lf[i]); }
   if (ITEMS) fflush(ITEMS);
   if (FAILS) fflush(FAILS);
   con_restore();
@@ -105,7 +108,7 @@ static void rmtree(const char *dir) {
   }
   RemoveDirectoryW(wd);
 }
-static void discard_work(void) { static LONG once; if (InterlockedExchange(&once, 1)) return; if (ITEMS) fclose(ITEMS); if (FAILS) fclose(FAILS); if (ERRS) fclose(ERRS); if (LOGF) fclose(LOGF); ITEMS = FAILS = ERRS = LOGF = NULL; if (DBGF) { fclose(DBGF); DBGF = NULL; } rmtree(WORK); }
+static void discard_work(void) { static LONG once; if (InterlockedExchange(&once, 1)) return; if (ITEMS) fclose(ITEMS); if (FAILS) fclose(FAILS); if (ERRS) fclose(ERRS); if (LOGF) fclose(LOGF); ITEMS = FAILS = ERRS = LOGF = NULL; if (SUPF) { wchar_t w[PM]; fclose(SUPF); SUPF = NULL; u2wp(SUPPATH, w, PM); DeleteFileW(w); } rmtree(WORK); }
 
 /* items.csv: id,item,status,detail; failures.csv gets everything that is not OK / EMPTY / NOT_FOUND */
 static uint64_t tree_size(const char *dir) {
@@ -120,14 +123,17 @@ static int IN_RAW;                                                 /* 1 = the re
 static void item(const char *id, const char *what, const char *status, const char *detail) {
   char sd[1400]; if (STOP && (!strcmp(status, "FAILED") || !strcmp(status, "TIMEOUT") || !strcmp(status, "PARTIAL"))) { status = "PARTIAL"; snprintf(sd, sizeof sd, "%s; stopped by the operator (Ctrl+C)", detail); detail = sd; }
   fprintf(ITEMS, "%s,", id); csvq(ITEMS, what); fprintf(ITEMS, ",%s,", status); csvq(ITEMS, detail); fprintf(ITEMS, "\n"); fflush(ITEMS);
+  int err = 0;
   if (!strcmp(status, "OK")) N_OK++; else if (!strcmp(status, "EMPTY")) N_EMPTY++; else if (!strcmp(status, "NOT_FOUND")) N_NOTFOUND++; else if (!strcmp(status, "SKIPPED")) { N_SKIPITEM++; }   /* files above --max-file-mb: listed per file in failures.csv, not a failure */
   else {
     if (!strcmp(status, "PARTIAL")) N_PART++; else N_FAIL++;
-    fprintf(FAILS, "%s,", id); csvq(FAILS, what); fprintf(FAILS, ",%s,", status); csvq(FAILS, detail); fprintf(FAILS, "\n"); fflush(FAILS); err_row(id, what, detail);
+    fprintf(FAILS, "%s,", id); csvq(FAILS, what); fprintf(FAILS, ",%s,", status); csvq(FAILS, detail); fprintf(FAILS, "\n"); fflush(FAILS); err = 1;
   }
   say("%-12s %-10s %s", id, status, what);
   { DWORD now = GetTickCount(); char dur[24], sz[32]; uint64_t tot = IN_RAW ? 0 : out_bytes(), add = IN_RAW ? ITEM_BYTES : tot > OUT_BYTES0 ? tot - OUT_BYTES0 : 0; if (!IN_RAW) OUT_BYTES0 = tot; hms_(now - ITEM_T0, dur, sizeof dur); human(add, sz, sizeof sz);
-    if (IN_RAW) logf_("RESULT %s status=%s size=%s detail=%s", id, status, sz, detail); else logf_("RESULT %s status=%s duration=%s size=%s detail=%s", id, status, dur, sz, detail); ITEM_T0 = now; }
+    if (IN_RAW) logf_("RESULT %s status=%s size=%s detail=%s", id, status, sz, detail); else logf_("RESULT %s status=%s duration=%s size=%s detail=%s", id, status, dur, sz, detail);
+    if (err) err_row(id, what, detail);
+    ITEM_T0 = now; }
 }
 
 /* ---------------------------------------------------------------- free space floor: never fill the disk of the examined system
@@ -144,7 +150,10 @@ static int no_space(const char *id, const char *what, uint64_t extra) { if (!spa
 
 /* ---------------------------------------------------------------- run a program with output to a file and a time limit */
 static int RUN_CONSOLE;                                            /* 1 = the child shares this console (WinPmem needs one); default: hidden */
+/* the command line for the logs, without the archive password */
+static void ctx_cmd(const char *c) { char *q; snprintf(CTX_IN, sizeof CTX_IN, "%s", c); CTX_OUT[0] = 0; if (strstr(c, Z7) && (q = strstr(CTX_IN, "\"-p")) != NULL) { const char *e = strchr(strstr(c, "\"-p") + 3, '"'); snprintf(q, sizeof CTX_IN - (size_t)(q - CTX_IN), "\"-p<password>\"%s", e ? e + 1 : ""); } }
 static int run(const char *cmdline, const char *outfile, const char *cwd, int limit_sec, DWORD *rc) {
+  ctx_cmd(cmdline); if (PROG) { PROG->path[0] = 0; PROG->size_lo = PROG->size_hi = -1; }
   wchar_t cmd[4 * PM], of[PM], cw[PM]; u2w(cmdline, cmd, 4 * PM);
   SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE }; HANDLE ho = INVALID_HANDLE_VALUE;
   if (outfile) { u2w(outfile, of, PM); ho = CreateFileW(of, FILE_APPEND_DATA, FILE_SHARE_READ, &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL); }
@@ -155,12 +164,13 @@ static int run(const char *cmdline, const char *outfile, const char *cwd, int li
   BOOL ok = CreateProcessW(NULL, cmd, NULL, NULL, TRUE, RUN_CONSOLE ? CREATE_NEW_PROCESS_GROUP : CREATE_NO_WINDOW, NULL, cwd ? cw : NULL, &si, &pi);
   if (ho != INVALID_HANDLE_VALUE) CloseHandle(ho);
   if (hn != INVALID_HANDLE_VALUE) CloseHandle(hn);
-  if (!ok) { logf_("cannot start a helper program, Windows error %lu", (unsigned long)GetLastError()); return -1; }
+  if (!ok) { DWORD e = GetLastError(); snprintf(CTX_OUT, sizeof CTX_OUT, "the helper program did not start, Windows error %lu", (unsigned long)e); logf_("cannot start a helper program, Windows error %lu: %s", (unsigned long)e, CTX_IN); return -1; }
+  lock_out(); CHILD = pi.hProcess; unlock_out(); logf_("HELPER %s", CTX_IN);
   DWORD rt0 = GetTickCount();
   int res = 0; DWORD limit = (DWORD)limit_sec * 1000;               /* four times a second: operator stop, time limit, free space (guarded runs) */
   while (WaitForSingleObject(pi.hProcess, 250) == WAIT_TIMEOUT) { int low = RUN_GUARD && !STOP && space_low(0);
     if (STOP || low || GetTickCount() - rt0 >= limit) { TerminateProcess(pi.hProcess, 99); WaitForSingleObject(pi.hProcess, 5000); res = low ? 2 : 1; break; } }   /* 1 = time limit or operator stop, 2 = free space floor */
-  DWORD code = 0; GetExitCodeProcess(pi.hProcess, &code); if (rc) *rc = code; dbg("helper ended: %s, exit %lu, %lu ms", res == 1 ? (STOP ? "stopped by the operator" : "time limit") : res == 2 ? "free space floor" : "finished", (unsigned long)code, (unsigned long)(GetTickCount() - rt0)); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return res;
+  DWORD code = 0; GetExitCodeProcess(pi.hProcess, &code); if (rc) *rc = code; lock_out(); CHILD = NULL; unlock_out(); snprintf(CTX_OUT, sizeof CTX_OUT, "helper %s, exit code %lu, %lu.%01lu s", res == 1 ? (STOP ? "stopped by the operator" : "time limit") : res == 2 ? "free space floor" : "finished", (unsigned long)code, (unsigned long)((GetTickCount() - rt0) / 1000), (unsigned long)((GetTickCount() - rt0) % 1000 / 100)); logf_("HELPER END %s", CTX_OUT); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return res;
 }
 
 /* ---------------------------------------------------------------- system facts */
@@ -171,7 +181,10 @@ static void os_detect(void) {
   if (!f || f(&v) != 0) { memset(&v, 0, sizeof v); v.dwOSVersionInfoSize = sizeof v; }
   snprintf(OSVER, sizeof OSVER, "%lu.%lu.%lu", (unsigned long)v.dwMajorVersion, (unsigned long)v.dwMinorVersion, (unsigned long)v.dwBuildNumber);
   HKEY k; if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", 0, KEY_READ | KEY_WOW64_64KEY, &k) == ERROR_SUCCESS) {
-    DWORD sz = sizeof OSNAME, ty; if (RegQueryValueExA(k, "ProductName", NULL, &ty, (LPBYTE)OSNAME, &sz) != ERROR_SUCCESS) strcpy(OSNAME, "Windows"); RegCloseKey(k);
+    DWORD sz = sizeof OSNAME, ty; if (RegQueryValueExA(k, "ProductName", NULL, &ty, (LPBYTE)OSNAME, &sz) != ERROR_SUCCESS) strcpy(OSNAME, "Windows"); OSNAME[sizeof OSNAME - 1] = 0;
+    /* Windows 11 still stores "Windows 10" as its name: the build number decides (22000 and later). Servers have their own names. */
+    if (v.dwBuildNumber >= 22000 && !strncmp(OSNAME, "Windows 10", 10)) OSNAME[9] = '1';
+    RegCloseKey(k);
   }
   typedef void (WINAPI *gnsi_t)(SYSTEM_INFO *); SYSTEM_INFO si; memset(&si, 0, sizeof si);
   gnsi_t g = (gnsi_t)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetNativeSystemInfo"); if (g) g(&si); else GetSystemInfo(&si);
@@ -372,9 +385,16 @@ static void live_network(void) {
 #include "analysis.inc"
 #include "visib.inc"
 #include "drives.inc"
+#include "secprod.inc"
 #include "state.inc"
+#include "accounts.inc"
 #include "report.inc"
 /* ---------------------------------------------------------------- hashes.csv and tools-used.csv over everything collected */
+static int tree_count(const char *dir) {
+  wchar_t pat[PM], wd[PM]; WIN32_FIND_DATAW fd; int n = 0; u2wp(dir, wd, PM); _snwprintf(pat, PM, L"%ls\\*", wd); HANDLE h = FindFirstFileW(pat, &fd); if (h == INVALID_HANDLE_VALUE) return 0;
+  do { if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { char nm[PM], sub[2 * PM]; w2u(fd.cFileName, nm, sizeof nm); snprintf(sub, sizeof sub, "%s\\%s", dir, nm); if (strlen(sub) < PM) n += tree_count(sub); } else n++; } while (FindNextFileW(h, &fd));
+  FindClose(h); return n; }
 static FILE *HASHF; static int NHASH; static char WORKROOT[PM]; static char HASHES_SHA[65];
 static void hash_tree(const char *dir) {
   wchar_t pat[PM], wd[PM]; WIN32_FIND_DATAW fd; char nm[PM], sub[PM], sha[65], md5[33]; u2wp(dir, wd, PM); _snwprintf(pat, PM, L"%ls\\*", wd);
@@ -384,8 +404,10 @@ static void hash_tree(const char *dir) {
     w2u(fd.cFileName, nm, sizeof nm); snprintf(sub, sizeof sub, "%s\\%s", dir, nm);
     if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { hash_tree(sub); continue; }
     if (!_stricmp(nm, "hashes.csv")) continue;
-    uint64_t sz = 0; SYSTEMTIME st; FileTimeToSystemTime(&fd.ftLastWriteTime, &st);
+    uint64_t sz = 0; SYSTEMTIME st; FileTimeToSystemTime(&fd.ftLastWriteTime, &st); now_file(sub, ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow);
     if (file_hash(sub, sha, md5, &sz) == 0) { csvq(HASHF, sub + strlen(WORKROOT) + 1); fprintf(HASHF, ",%llu,%s,%s,%04d-%02d-%02dT%02d:%02d:%02dZ\n", (unsigned long long)sz, sha, md5, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond); NHASH++; }
+    else logf_("ERROR C0F-E014 HASHING | file: %s | output: cannot read the file (Windows error %lu): it is missing in hashes.csv", sub, (unsigned long)GetLastError());
+    HASH_DONE++; HASH_BYTES += sz;
   } while (FindNextFileW(h, &fd));
   FindClose(h);
 }
@@ -398,18 +420,21 @@ static void tools_used(void) {
 }
 
 /* ---------------------------------------------------------------- report and custody */
+static char TIMES[900];
 static void write_texts(const char *report, const char *custody, const char *arcsha, uint64_t arcsize, int arc_ok) {
   FILE *f = fopen_u(report, L"wb"); FILE *c = fopen_u(custody, L"wb"); FILE *o[2] = { f, c };
   for (int i = 0; i < 2; i++) { FILE *x = o[i]; if (!x) continue;
     fprintf(x, "C0F for Windows %s - %s\n===================================================\n", C0F_VERSION, i == 0 ? "collection report" : "chain of custody summary");
     fprintf(x, "Host            : %s (%s)\nSystem          : %s, version %s, %s\nStarted (UTC)   : %s   local: %s\nFinished (UTC)  : %s   local: %s\n", HOST, HOSTIP, OSNAME, OSVER, ARCH, TS_START_UTC, TS_START_LOCAL, TS_END_UTC, TS_END_LOCAL);
     fprintf(x, "Case ID         : %s\nIncident name   : %s\nCollector name  : %s\n", CASE_ID, INCIDENT, COLLECTOR);
+    fprintf(x, "Run ID          : %s   (the same in both logs and in the folder name)\nFolder          : C0F_%s\n", RUNID, RUNID);
     fprintf(x, "Kit             : %s\n", KITSTATE); if (NOADMIN) fprintf(x, "ADMIN WARNING   : not run as administrator; raw disk, RAM and some system data could not be collected. Analysis of this result may be incomplete.\n"); if (!KITOK) fprintf(x, "KIT WARNING     : the kit check did not pass; the collection ran anyway. Verify the kit and treat this result with care.\n");
     fprintf(x, "Items           : collected %d, empty %d, not found %d, skipped %d, failed/timeout %d, partial %d\n", N_OK, N_EMPTY, N_NOTFOUND, N_SKIPITEM, N_FAIL, N_PART);
     fprintf(x, "Files hashed    : %d (hashes.csv: SHA-256 + MD5 + size + last write)\n", NHASH);
     if (HASHES_SHA[0]) fprintf(x, "                  hashes.csv sha256 : %s\n", HASHES_SHA);
     if (arcsha) { fprintf(x, "Archive         : %s\n  size          : %llu bytes\n  SHA-256       : %s (checked after writing: %s)\n", ARC, (unsigned long long)arcsize, arcsha, arc_ok ? "archive test passed" : "ARCHIVE TEST FAILED");
       fprintf(x, "  password      : %s%s%s\n", PW_SRC, !strcmp(PW_SRC, "short hostname") ? " = " : "", !strcmp(PW_SRC, "short hostname") ? PW : ""); }
+    if (TIMES[0]) fprintf(x, "Time used%s\n%s", arcsha ? "" : " (hashing and the archive follow: see the report beside the archive)", TIMES);
     fprintf(x, "Files           : items.csv, failures.csv, errors.csv (cause and fix), c0f-run.log (times), tools-used.csv, hashes.csv, raw\\ (copies from the volume), live\\ (API data)\n");
     fprintf(x, "Note            : raw copies are read from the volume while Windows runs; the system keeps changing. Authorized use only.\n");
     fclose(x); }
@@ -445,7 +470,9 @@ static void usage(void) {
          "  c0f.exe                    start it and answer the questions (Enter takes the default shown)\n"
          "  c0f.exe --unattended       no questions: the answers are read from c0f.conf in the kit folder\n"
          "  c0f.exe --unattended FILE  the same with your own answers file (template: c0f.conf.template)\n\n"
-         "  --debug                    more detail in the log, and a second copy of it next to the archive (it holds user names and paths)\n"
+         "  --debug                    more detail in both logs\n"
+         "  support log                C0F_<run ID>.support.log next to the archive: send this one when something goes wrong\n"
+         "                             (no host name, address, user, case or collector in it)\n"
          "  during the collection      Ctrl+C asks whether to stop; what was collected so far is kept\n\n"
          "verify the kit only (nothing is collected)\n"
          "  c0f.exe --verify           check the signature and every file of the kit, write kit_verify_report.log\n"
@@ -458,14 +485,39 @@ static void usage(void) {
 }
 
 /* facts that explain most problems later: system, rights, space, security products, chosen answers (no passwords) */
+static const char *cpu_name(void) { static char o[160]; HKEY k; if (!o[0]) { strcpy(o, "unknown"); if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", 0, KEY_READ, &k) == ERROR_SUCCESS) { char t[120]; if (reg_text(k, L"ProcessorNameString", t, sizeof t)) { SYSTEM_INFO si; typedef void (WINAPI *gnsi_t)(SYSTEM_INFO *); gnsi_t g = (gnsi_t)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetNativeSystemInfo"); if (g) g(&si); else GetSystemInfo(&si); char *q = t; while (*q == ' ') q++; snprintf(o, sizeof o, "%s, %lu logical processors", q, (unsigned long)si.dwNumberOfProcessors); } RegCloseKey(k); } } return o; }
+static void log_priv(const char *fmt, ...) { char b[2600], t[40]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap); lock_out(); stamp(t, sizeof t); log_one(t, b, 1); unlock_out(); }   /* c0f-run.log only */
 static void log_runinfo(void) {
   MEMORYSTATUSEX ms; memset(&ms, 0, sizeof ms); ms.dwLength = sizeof ms; GlobalMemoryStatusEx(&ms); char a[32], b[32], c[32]; human(ms.ullTotalPhys, a, 32); human(space_free(), b, 32); human(SPACE_FLOOR, c, 32); char un[256] = ""; wchar_t w[256]; DWORD n = 256; if (GetUserNameW(w, &n)) w2u(w, un, sizeof un);
-  logf_("RUNINFO c0f=%s os=%s version=%s arch=%s admin=%s user=%s ram=%s output_free=%s floor=%s kit=%s", C0F_VERSION, OSNAME, OSVER, ARCH, NOADMIN ? "NO" : "yes", un, a, b, c, KITSTATE);
-  logf_("RUNINFO answers: unattended=%d debug=%d ram_dump=%d container_images=%d database_forensics=%d output=%s", OPT_UNATT, OPT_DEBUG, RAM_OK, OPT_CTRIMG, OPT_DBFOR, OUTBASE);
-  static const char *av[][2] = { { "MsMpEng.exe", "Microsoft Defender" }, { "MsSense.exe", "Defender for Endpoint" }, { "CSFalconService.exe", "CrowdStrike Falcon" }, { "SentinelAgent.exe", "SentinelOne" }, { "cb.exe", "Carbon Black" }, { "RepMgr.exe", "Carbon Black Cloud" }, { "ccSvcHst.exe", "Symantec" }, { "cyserver.exe", "Cortex XDR" }, { "ekrn.exe", "ESET" }, { "avp.exe", "Kaspersky" }, { "SophosFileScanner.exe", "Sophos" }, { "bdservicehost.exe", "Bitdefender" }, { "elastic-endpoint.exe", "Elastic Defend" }, { "TmListen.exe", "Trend Micro" }, { "Ntrtscan.exe", "Trend Micro" }, { "mfemms.exe", "Trellix / McAfee" }, { "xagt.exe", "Trellix HX" } };
-  int found = 0; HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (h != INVALID_HANDLE_VALUE) { PROCESSENTRY32W pe; pe.dwSize = sizeof pe; if (Process32FirstW(h, &pe)) do { char e[300]; w2u(pe.szExeFile, e, sizeof e); for (size_t i = 0; i < sizeof av / sizeof av[0]; i++) if (!_stricmp(e, av[i][0])) { logf_("RUNINFO security product running: %s (%s, pid %lu)", av[i][1], e, (unsigned long)pe.th32ProcessID); found++; } } while (Process32NextW(h, &pe)); CloseHandle(h); }
-  if (!found) logf_("RUNINFO security product running: none of the known ones");
+  logf_("RUNINFO c0f=%s os=%s version=%s arch=%s (%s-bit) admin=%s ram=%s cpu=%s output_free=%s floor=%s kit=%s", C0F_VERSION, OSNAME, OSVER, ARCH, IS64 ? "64" : "32", NOADMIN ? "NO" : "yes", a, cpu_name(), b, c, KITSTATE);
+  log_priv("RUNINFO host=%s ip=%s user=%s output=%s", HOST, HOSTIP, un, OUTBASE);
+  logf_("RUNINFO answers: unattended=%d debug=%d ram_dump=%d container_images=%d database_forensics=%d", OPT_UNATT, OPT_DEBUG, RAM_OK, OPT_CTRIMG, OPT_DBFOR);
+  sec_detect();
 }
+
+/* what the support log must never show: set before the first line is written to it */
+static void scrub_init(void) {
+  char t[PM], u[256] = ""; wchar_t w[256]; DWORD n = 256;
+  scrub_add(OUTBASE, "<output>", 0);
+  if (GetUserNameW(w, &n)) { w2u(w, u, sizeof u); user_tag(u, t, sizeof t); }
+  scrub_add(HOST_RAW, "<host>", 1); scrub_add(HOST, "<host>", 1); if (strcmp(HOSTIP, "127.0.0.1")) scrub_add(HOSTIP, "<ip>", 1);
+  n = 256; if (GetComputerNameExW(ComputerNameNetBIOS, w, &n)) { w2u(w, u, sizeof u); scrub_add(u, "<host>", 1); }
+  n = 256; if (GetComputerNameExW(ComputerNameDnsDomain, w, &n)) { w2u(w, u, sizeof u); scrub_add(u, "<domain>", 1); }
+  static const wchar_t *const ev[] = { L"USERDOMAIN", L"USERDNSDOMAIN" }; for (int i = 0; i < 2; i++) { n = GetEnvironmentVariableW(ev[i], w, 256); if (n && n < 256) { w2u(w, u, sizeof u); if (_stricmp(u, "WORKGROUP") && _stricmp(u, "NT AUTHORITY")) scrub_add(u, "<domain>", 1); } }
+  scrub_add(CASE_ID, "<case>", 1); if (OPT_INC_S[0]) scrub_add(INCIDENT, "<incident>", 1); if (OPT_COL_S[0] && strcmp(COLLECTOR, "anonymous")) scrub_add(COLLECTOR, "<collector>", 1);
+  scrub_add(NAME, "<archive name>", 0);
+  const char *const du[3] = { DB_MS_USER, DB_MY_USER, DB_PG_USER }; for (int i = 0; i < 3; i++) if (du[i][0] && !common_user(du[i])) scrub_add(du[i], "<db user>", 1);
+}
+/* the shared block for the current file of c0f-ntfs.exe (progress.h) */
+static void prog_make(void) {
+  wchar_t n[80]; _snwprintf(n, 80, L"Local\\C0F-%hs-%lu", RUNID, (unsigned long)GetCurrentProcessId()); HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(c0f_prog), n); if (!m) return;
+  c0f_prog *p = (c0f_prog *)MapViewOfFile(m, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof *p); if (!p) { CloseHandle(m); return; }
+  memset(p, 0, sizeof *p); p->size_lo = p->size_hi = -1; p->magic = C0F_PROG_MAGIC; SetEnvironmentVariableW(C0F_PROG_ENV, n); PROG = p; }   /* the handle stays open until the program ends */
+/* the end of a run: times on the screen, in the support log and in the text reports */
+static void finish_times(void) {
+  stage(-1, 0); char t1[40]; utc_now(t1, sizeof t1); time_table(TIMES, sizeof TIMES, TS_START_UTC, t1);
+  printf("\n TIME USED\n%s", TIMES); fflush(stdout); char b[900]; snprintf(b, sizeof b, "%s", TIMES); logf_("TIME USED"); for (char *l = strtok(b, "\n"); l; l = strtok(NULL, "\n")) logf_(" %s", l); }
+static void support_end(const char *result) { logf_("RUN END %s", result); if (SUPF) { fclose(SUPF); SUPF = NULL; } printf(" Support log      : %s   (send this one when something went wrong: no host name, address, user, case or collector in it)\n", SUPPATH); }
 
 int wmain(int argc, wchar_t **wa) {
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);   /* no "There is no disk in the drive" window: an empty card reader must not stop the collection; helper programs inherit this */
@@ -488,7 +540,7 @@ int wmain(int argc, wchar_t **wa) {
   /* the 32-bit launcher must see the real System32, not the redirected one */
   typedef BOOL (WINAPI *dis_t)(PVOID *); dis_t dis = (dis_t)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "Wow64DisableWow64FsRedirection"); PVOID old = NULL; if (dis) dis(&old);
   SetUnhandledExceptionFilter(crash_filter); diag_init();
-  os_detect(); host_identity(); kit_paths(); make_name();
+  os_detect(); host_identity(); kit_paths(); make_name(); runid_make(); prog_make();
   ON_CLOSE = discard_work;                                           /* window closed at the start question: leave nothing behind */
   { wchar_t sd[PM]; char u[PM]; if (GetSystemDirectoryW(sd, PM)) { w2u(sd, u, sizeof u); DRV[0] = u[0]; DRV[1] = ':'; DRV[2] = 0; } }
   if (OPT_UNATT) { if (!CONFFILE[0]) snprintf(CONFFILE, sizeof CONFFILE, "%s\\c0f.conf", KIT); if (!read_conf()) return 2; }
@@ -505,7 +557,7 @@ int wmain(int argc, wchar_t **wa) {
     say("The integrity of the C0F tools may be compromised, changed or tampered with. This can affect the integrity of the data collected with them.");
     say("Download the kit again from the official C0F repository and verify it (docs\\VERIFY.md): https://github.com/sheloab/Corpus-0mnia-Forensics-for-Windows/releases");
     say("C0F continues anyway: evidence first. The report records this status."); }
-  say("Host %s (%s), %s, version %s, %s", HOST, HOSTIP, OSNAME, OSVER, ARCH);
+  say_id("Host %s (%s), %s, version %s, %s", HOST, HOSTIP, OSNAME, OSVER, ARCH);
   /* administrator: opening the raw volume read-only is the real test */
   { wchar_t v[16]; _snwprintf(v, 16, L"\\\\.\\%hs", DRV); HANDLE h = CreateFileW(v, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) { NOADMIN = 1; say("WARNING: C0F is NOT running with administrator rights (cannot open the raw volume %s, error %lu).", DRV, (unsigned long)GetLastError());
@@ -520,16 +572,18 @@ int wmain(int argc, wchar_t **wa) {
   { wchar_t wr[PM], wf[PM]; u2w(OUTBASE, wr, PM); if (GetFullPathNameW(wr, PM, wf, NULL)) w2u(wf, OUTBASE, sizeof OUTBASE); }
   /* the archive password is the real short host name (a double quote would break the 7-Zip command line: then the cleaned name is used) */
   snprintf(PW, sizeof PW, "%s", HOST_RAW); strcpy(PW_SRC, "short hostname");
-  if (!PW[0] || strchr(PW, '"')) { snprintf(PW, sizeof PW, "%s", HOST); say("WARNING: the host name is empty or contains a double quote: the cleaned name '%s' is the archive password.", HOST); }
+  if (!PW[0] || strchr(PW, '"')) { snprintf(PW, sizeof PW, "%s", HOST); say("WARNING: the host name is empty or contains a double quote: the cleaned host name is the archive password (shown at the end)."); }
   dir_make(OUTBASE);
   if (KITTMP[0]) { char t[PM]; snprintf(t, sizeof t, "%s\\minisign-check.txt", OUTBASE); CopyFileA(KITTMP, t, FALSE); DeleteFileA(KITTMP); }
-  apply_case_fields(); say("Case ID: %s | Incident: %s | Collector: %s", CASE_ID, INCIDENT, COLLECTOR);
+  apply_case_fields(); say_id("Case ID: %s | Incident: %s | Collector: %s", CASE_ID, INCIDENT, COLLECTOR);
 
   /* working folders */
-  snprintf(WORK, sizeof WORK, "%s\\%s", OUTBASE, NAME); snprintf(WORKROOT, sizeof WORKROOT, "%s", WORK); char p[PM];
+  snprintf(WORK, sizeof WORK, "%s\\C0F_%s", OUTBASE, RUNID); snprintf(WORKROOT, sizeof WORKROOT, "%s", WORK); char p[PM];
   dir_make(WORK); snprintf(p, sizeof p, "%s\\raw", WORK); dir_make(p); snprintf(p, sizeof p, "%s\\live", WORK); dir_make(p);
-  snprintf(p, sizeof p, "%s\\c0f-run.log", WORK); LOGF = fopen_u(p, L"ab"); if (LOGF && EARLYLOG[0]) { fputs(EARLYLOG, LOGF); fflush(LOGF); } snprintf(p, sizeof p, "%s\\items.csv", WORK); ITEMS = fopen_u(p, L"wb"); snprintf(p, sizeof p, "%s\\failures.csv", WORK); FAILS = fopen_u(p, L"wb"); snprintf(p, sizeof p, "%s\\errors.csv", WORK); ERRS = fopen_u(p, L"wb"); if (ERRS) fprintf(ERRS, "time_utc,item,what,error,likely_cause,how_to_fix\n");
-  if (OPT_DEBUG) { snprintf(DBGPATH, sizeof DBGPATH, "%s\\%s.debug.log", OUTBASE, NAME); DBGF = fopen_u(DBGPATH, L"wb"); if (DBGF) { fputs(EARLYLOG, DBGF); fflush(DBGF); } }
+  snprintf(p, sizeof p, "%s\\c0f-run.log", WORK); LOGF = fopen_u(p, L"ab"); snprintf(SUPPATH, sizeof SUPPATH, "%s\\C0F_%s.support.log", OUTBASE, RUNID); SUPF = fopen_u(SUPPATH, L"ab"); scrub_init();
+  if (SUPF) fprintf(SUPF, "C0F for Windows %s - support log, run %s\nThis file is not encrypted. It holds no host name, address, user name, case or collector: <user1>, <output>, <id> ... stand for them.\nc0f-run.log inside the archive (same run ID) has the real names. No password is in either log.\n\n", C0F_VERSION, RUNID);
+  log_early(); logf_("RUN ID %s", RUNID); if (!SUPF) say("WARNING: the support log cannot be written: %s", SUPPATH);
+  snprintf(p, sizeof p, "%s\\items.csv", WORK); ITEMS = fopen_u(p, L"wb"); snprintf(p, sizeof p, "%s\\failures.csv", WORK); FAILS = fopen_u(p, L"wb"); snprintf(p, sizeof p, "%s\\errors.csv", WORK); ERRS = fopen_u(p, L"wb"); if (ERRS) fprintf(ERRS, "time_utc,item,what,error,likely_cause,how_to_fix,code,step,input\n");
   if (!ITEMS || !FAILS) { fprintf(stderr, "cannot write to %s\n", WORK); return 3; } fprintf(ITEMS, "id,item,status,detail\n"); fprintf(FAILS, "id,item,status,detail\n");
 
   /* build the raw lists first (from the catalog): sizes feed the space estimate on the warning screen */
@@ -555,29 +609,30 @@ int wmain(int argc, wchar_t **wa) {
   if (!OPT_YES && !ask_start()) { discard_work(); return 1; }
   if (CTRLC) { cancel_msg(); discard_work(); return 1; }
   if (InterlockedExchange(&CANCEL, 1)) Sleep(INFINITE);               /* the handler is leaving */
-  COLLECTING = 1; ITEM_T0 = GetTickCount();
-  utc_now(TS_START_UTC, sizeof TS_START_UTC); local_now(TS_START_LOCAL, sizeof TS_START_LOCAL); say("Collection started %s", TS_START_UTC); log_runinfo();
+  COLLECTING = 1; ITEM_T0 = GetTickCount(); RUN_T0 = uptime_ms();   /* the timer starts at YES */
+  utc_now(TS_START_UTC, sizeof TS_START_UTC); local_now(TS_START_LOCAL, sizeof TS_START_LOCAL); say("Collection started %s", TS_START_UTC); log_runinfo(); SG_STATE[SG_MEM] = 2;
   /* order of volatility: live state first, then the files on disk */
   MEMORYSTATUSEX mr; memset(&mr, 0, sizeof mr); mr.dwLength = sizeof mr; GlobalMemoryStatusEx(&mr);
   if (RAM_OK && no_space("MEM-RAM", "RAM image (WinPmem)", mr.ullTotalPhys + (mr.ullTotalPhys >> 3))) { }
-  else if (RAM_OK) { char od[PM], oc[PM], cmd[4 * PM], det[200]; DWORD rc = 1; snprintf(od, sizeof od, "%s\\raw\\memory", WORK); dir_make(od); snprintf(oc, sizeof oc, "%s\\raw\\memory\\winpmem-console.txt", WORK);
+  else if (RAM_OK) { stage(SG_MEM, 0); char od[PM], oc[PM], cmd[4 * PM], det[200]; DWORD rc = 1; snprintf(od, sizeof od, "%s\\raw\\memory", WORK); dir_make(od); snprintf(oc, sizeof oc, "%s\\raw\\memory\\winpmem-console.txt", WORK);
     char img[PM]; snprintf(img, sizeof img, "%s\\physmem.raw", od); snprintf(cmd, sizeof cmd, "\"%s\" \"%s\"", RAMTOOL, img); say("RAM image (first, memory changes the fastest) ...");
     step("RAM image"); watch_file(img, mr.ullTotalPhys); RUN_CONSOLE = 1; int r = run(cmd, oc, NULL, 7200, &rc); if (r == 1) { int st = STOP; STOP = 0; DWORD r9; snprintf(cmd, sizeof cmd, "\"%s\" -u", RAMTOOL); int ru = run(cmd, oc, NULL, 60, &r9); STOP = st; say("Memory driver unloaded after the early stop: %s", ru == 0 ? "done" : "NOT confirmed, see raw\\memory\\winpmem-console.txt"); } RUN_CONSOLE = 0; step(NULL); uint64_t isz = 0; { wchar_t wi[PM]; WIN32_FILE_ATTRIBUTE_DATA ad; u2w(img, wi, PM); if (GetFileAttributesExW(wi, GetFileExInfoStandard, &ad)) isz = ((uint64_t)ad.nFileSizeHigh << 32) | ad.nFileSizeLow; }
     MEMORYSTATUSEX ms; memset(&ms, 0, sizeof ms); ms.dwLength = sizeof ms; GlobalMemoryStatusEx(&ms);
     snprintf(det, sizeof det, "physmem.raw %llu bytes (installed %llu); WinPmem exit code %lu (this tool reports non-zero even after a complete image, so the verdict uses the image size); an image smaller than the installed RAM means the dump stopped early", (unsigned long long)isz, (unsigned long long)ms.ullTotalPhys, (unsigned long)rc);
     item("MEM-RAM", "RAM image (WinPmem)", r < 0 ? "FAILED" : r == 1 ? "TIMEOUT" : (isz >= ms.ullTotalPhys - (ms.ullTotalPhys >> 4)) ? "OK" : isz ? "PARTIAL" : "FAILED", det); }
   else item("MEM-RAM", "RAM image (WinPmem)", "SKIPPED", OPT_NORAM ? "answer N: the memory dump was skipped by the operator" : "winpmem is not in this kit");
-#define DO(id, text, call) do { if (STOP) item(id, text, "SKIPPED", "stopped by the operator (Ctrl+C) before this step"); else { step(text); call; step(NULL); } } while (0)
-  DO("LIVE-SYS", "System facts", live_system()); DO("LIVE-PROC", "Processes (with hashes)", live_processes()); DO("LIVE-NET", "Network connections", live_network()); DO("LIVE-AUDIT", "Audit policy", live_audit()); DO("LIVE-SMB", "SMB sessions, open files, shares, permissions", live_smb());
+  stage(SG_LIVE, 27);   /* the number of DO lines of the live state */
+#define DO(id, text, call) do { if (STOP) item(id, text, "SKIPPED", "stopped by the operator (Ctrl+C) before this step"); else { step(text); call; step(NULL); } SG_DONE++; } while (0)
+  DO("LIVE-SYS", "System facts", live_system()); DO("LIVE-SEC", "Security products", live_security()); DO("LIVE-PROC", "Processes (with hashes)", live_processes()); DO("LIVE-NET", "Network connections", live_network()); DO("LIVE-AUDIT", "Audit policy", live_audit()); DO("LIVE-SMB", "SMB sessions, open files, shares, permissions", live_smb());
   DO("LIVE-EVT", "Newest events", live_events()); DO("LIVE-MOD", "Loaded modules", live_modules()); DO("LIVE-INJ", "Injected code and changed libraries in memory", live_helper("LIVE-INJ", "injected code, hidden program images and changed system libraries in memory", "memscan", 1800));
   DO("LIVE-HND", "Open handles", live_helper("LIVE-HND", "open handles of every process, named pipes", "handles", 900)); DO("LIVE-KRN", "Kernel modules", live_helper("LIVE-KRN", "loaded kernel modules and kernel trust state", "kernel", 120)); DO("LIVE-NET2", "Adapters, routes, DNS cache, logon sessions", live_network2()); DO("LIVE-SVC", "Services and drivers", live_services()); DO("LIVE-DRV", "Drives", live_drives()); DO("LIVE-ACC", "Accounts and groups", live_accounts());
   DO("LIVE-REG", "Live registry", live_registry()); DO("LIVE-PROG", "Installed programs", live_programs());
   DO("LIVE-TASK", "Scheduled tasks", com_item("LIVE-TASK", "scheduled tasks as a table, with a check against the registry", q_tasks, 300)); DO("LIVE-WMI", "WMI event subscriptions", com_item("LIVE-WMI", "WMI event subscriptions (filters, consumers, bindings)", q_wmisubs, 180));
   DO("LIVE-FIX", "Installed updates", com_item("LIVE-FIX", "installed Windows updates (hotfixes)", q_hotfix, 300)); DO("LIVE-BDE", "BitLocker", com_item("LIVE-BDE", "BitLocker status of every volume", q_bitlocker, 120));
-  DO("LIVE-DEF", "Defender status", com_item("LIVE-DEF", "Microsoft Defender status, detections, threats; registered antivirus products", q_defender, 180)); DO("LIVE-RP", "Restore points", com_item("LIVE-RP", "system restore points and shadow copies", q_restore, 180));
+  DO("LIVE-DEF", "Defender status", com_item("LIVE-DEF", "Microsoft Defender status, detections, threats; registered antivirus products", q_defender, 180); sec_registered()); DO("LIVE-RP", "Restore points", com_item("LIVE-RP", "system restore points and shadow copies", q_restore, 180));
   DO("LIVE-ENV", "Environment", live_env()); DO("LIVE-TIME", "Time evidence", live_time()); DO("LIVE-CTR", "Containers", live_containers()); DO("LIVE-DB", "Database live queries", live_db());
   write_catalog(); write_os_profile();
-  DO("RAW-FILES", "Raw file copy", cat_collect()); DO("PARSE-EVTX", "Reading the event logs", parse_evtx_all()); DO("PARSE-PF", "Reading Prefetch", parse_prefetch_all()); DO("PARSE-REG", "Reading the registry hives", parse_registry_all()); DO("PARSE-DRV", "Drives connected in the past", parse_drives()); DO("PARSE-BKEYS", "Browser keys", parse_browser_keys());
+  stage(SG_RAW, 0); DO("RAW-FILES", "Raw file copy", cat_collect());
   RUN_GUARD = 1;
   if (STOP) { item("RAW-MFT", "$MFT copy, mft.csv, bodyfile", "SKIPPED", "stopped by the operator (Ctrl+C) before this step"); item("RAW-USN", "USN change journal", "SKIPPED", "stopped by the operator (Ctrl+C) before this step"); }
   else { char od[PM], cmd[4 * PM], oc[PM], det[160]; DWORD rc = 1; int r;
@@ -588,6 +643,9 @@ int wmain(int argc, wchar_t **wa) {
     snprintf(od, sizeof od, "%s\\raw\\usn", WORK); dir_make(od); snprintf(b, sizeof b, "%s\\C_UsnJrnl.J", od); snprintf(oc, sizeof oc, "%s\\raw\\usn.console.txt", WORK); snprintf(cmd, sizeof cmd, "\"%s\" usn %s \"%s\"", HELPER, DRV, b); step("USN change journal"); watch_file(b, 0); r = run(cmd, oc, NULL, ITEM_LIMIT_SEC, &rc); step(NULL);
     snprintf(det, sizeof det, "$Extend\\$UsnJrnl:$J; c0f-ntfs exit %lu", (unsigned long)rc); item("RAW-USN", "USN change journal", r < 0 ? "FAILED" : r == 2 ? "PARTIAL" : r == 1 ? "TIMEOUT" : rc == 0 ? "OK" : "FAILED", r == 2 ? "NO_SPACE: stopped at the free space floor, the copy is incomplete" : det); } }
   RUN_GUARD = 0;
+  stage(SG_ANA, 10);
+  DO("PARSE-EVTX", "Reading the event logs", parse_evtx_all()); DO("PARSE-PF", "Reading Prefetch", parse_prefetch_all()); DO("PARSE-REG", "Reading the registry hives", parse_registry_all()); DO("PARSE-DRV", "Drives connected in the past", parse_drives()); DO("PARSE-BKEYS", "Browser keys", parse_browser_keys());
+  DO("PARSE-ACC", "Accounts table", parse_accounts());
   /* after the $MFT copy: reading files can change their access time, and the copy keeps the times from before */
   DO("PARSE-RECYCLE", "Reading the Recycle Bin records", parse_recycle()); DO("PARSE-SIGN", "Checking digital signatures", live_signatures()); DO("PARSE-UFILES", "User files: hashes and download source", user_files());
   DO("PARSE-ANTIFOR", "Anti-forensics checks", analyze_all());
@@ -595,25 +653,28 @@ int wmain(int argc, wchar_t **wa) {
   if (LOWSPACE) say("WARNING: low disk space: some large items were skipped or are incomplete (see items.csv, NO_SPACE). Run C0F again with an output folder that has more space.");
   utc_now(TS_END_UTC, sizeof TS_END_UTC); local_now(TS_END_LOCAL, sizeof TS_END_LOCAL);
   say("Collection finished. Collected %d, empty %d, not found %d, skipped %d, failed %d, partial %d", N_OK, N_EMPTY, N_NOTFOUND, N_SKIPITEM, N_FAIL, N_PART);
-  write_report();
+  stage(SG_REP, 0); step("Writing the HTML report"); write_report(); step(NULL);
   if (N_ERRS) say("%d error(s): errors.csv lists the likely cause and the fix of each one", N_ERRS);
-  fclose(ITEMS); fclose(FAILS); ITEMS = FAILS = NULL; if (ERRS) { fclose(ERRS); ERRS = NULL; } logf_("log closed here: hashes and archive follow"); if (LOGF) { fclose(LOGF); LOGF = NULL; } EARLYLOG[0] = 0; tools_used(); step("Hashing every collected file");
+  fclose(ITEMS); fclose(FAILS); ITEMS = FAILS = NULL; if (ERRS) { fclose(ERRS); ERRS = NULL; } stage(SG_HASH, 0);
+  { char t1[40], tb[900]; utc_now(t1, sizeof t1); time_table(tb, sizeof tb, TS_START_UTC, t1); snprintf(TIMES, sizeof TIMES, "%s", tb); logf_("TIME USED until now (the rest is in the support log and in the report beside the archive)"); for (char *l = strtok(tb, "\n"); l; l = strtok(NULL, "\n")) logf_(" %s", l); }
+  logf_("c0f-run.log is closed here: hashes and archive follow in the support log"); if (LOGF) { fclose(LOGF); LOGF = NULL; } LOG_CLOSED = 1; tools_used(); step("Hashing every collected file"); HASH_DONE = 0; HASH_TOT = tree_count(WORK);
   snprintf(p, sizeof p, "%s\\hashes.csv", WORK); HASHF = fopen_u(p, L"wb"); if (!HASHF) printf("[C0F] WARNING: cannot write hashes.csv (disk full?)\n"); else { fprintf(HASHF, "file,size,sha256,md5,last_write_utc\n"); hash_tree(WORK); fclose(HASHF); HASHF = NULL; } if (exists(p)) { char m5[33]; uint64_t z; if (file_hash(p, HASHES_SHA, m5, &z) != 0) HASHES_SHA[0] = 0; }
-  char rep[PM], cus[PM]; snprintf(rep, sizeof rep, "%s\\report.txt", WORK); snprintf(cus, sizeof cus, "%s\\custody.txt", WORK); write_texts(rep, cus, NULL, 0, 0); step(NULL);
+  char rep[PM], cus[PM]; snprintf(rep, sizeof rep, "%s\\report.txt", WORK); snprintf(cus, sizeof cus, "%s\\custody.txt", WORK); write_texts(rep, cus, NULL, 0, 0); HASH_TOT = 0; step(NULL); logf_("RESULT HASHING %d files hashed", NHASH);
 
-  if (OPT_NOARC) { printf("\nNo archive requested. Working folder (NOT encrypted): %s\n", WORK); return 0; }
-  say("Creating encrypted archive (7-Zip AES-256, file names encrypted) ...");
+  if (OPT_NOARC) { finish_times(); support_end("no archive requested"); printf("\nNo archive requested. Working folder (NOT encrypted): %s\n", WORK); return 0; }
+  stage(SG_ARC, 0); say("Creating encrypted archive (7-Zip AES-256, file names encrypted) ...");
   snprintf(ARC, sizeof ARC, "%s\\%s.7z", OUTBASE, NAME); char cmd[4 * PM], split[16] = "";
   { wchar_t root[PM], fsn[64] = L""; wcscpy(root, wo); wchar_t *c = wcschr(root, L'\\'); if (c && root[1] == L':') { root[3] = 0; GetVolumeInformationW(root, NULL, 0, NULL, NULL, NULL, fsn, 64); if (!_wcsicmp(fsn, L"FAT") || !_wcsicmp(fsn, L"FAT32")) strcpy(split, "-v3900m "); } }
-  snprintf(cmd, sizeof cmd, "\"%s\" a -t7z -mx=5 -mhe=on -bd %s\"-p%s\" \"%s\" \"%s\"", Z7, split, PW, ARC, NAME); DWORD rc = 1; char zlog[PM]; snprintf(zlog, sizeof zlog, "%s\\7za-create.txt", OUTBASE);
-  int arc_low = space_low(0); RUN_GUARD = 1; step("Creating the encrypted archive"); if (!split[0]) { char tp[PM + 8]; snprintf(tp, sizeof tp, "%s", ARC); watch_file(tp, 0); } int zr = arc_low ? 2 : run(cmd, zlog, OUTBASE, 6 * 3600, &rc); RUN_GUARD = 0; step(NULL); int arc_ok = 0; char sha[65] = "", md5[33] = ""; uint64_t asz = 0; char first[PM + 8];
+  snprintf(cmd, sizeof cmd, "\"%s\" a -t7z -mx=5 -mhe=on -bd %s\"-p%s\" \"%s\" \"C0F_%s\"", Z7, split, PW, ARC, RUNID); DWORD rc = 1; char zlog[PM]; snprintf(zlog, sizeof zlog, "%s\\7za-create.txt", OUTBASE);
+  int arc_low = space_low(0); RUN_GUARD = 1; step("Creating the encrypted archive"); watch_read(ARC, HASH_BYTES); int zr = arc_low ? 2 : run(cmd, zlog, OUTBASE, 6 * 3600, &rc); RUN_GUARD = 0; step(NULL); int arc_ok = 0; char sha[65] = "", md5[33] = ""; uint64_t asz = 0; char first[PM + 8];
   snprintf(first, sizeof first, "%s%s", ARC, split[0] ? ".001" : "");          /* FAT target: 7-Zip writes NAME.7z.001, .002, ... */
-  if (zr == 0 && rc == 0) { snprintf(cmd, sizeof cmd, "\"%s\" t -bd \"-p%s\" \"%s\"", Z7, PW, first); snprintf(zlog, sizeof zlog, "%s\\7za-test.txt", OUTBASE); step("Testing the archive"); if (run(cmd, zlog, OUTBASE, 6 * 3600, &rc) == 0 && rc == 0) arc_ok = 1; step(NULL); }
+  if (zr == 0 && rc == 0) { snprintf(cmd, sizeof cmd, "\"%s\" t -bd \"-p%s\" \"%s\"", Z7, PW, first); snprintf(zlog, sizeof zlog, "%s\\7za-test.txt", OUTBASE); step("Testing the archive"); watch_read(first, split[0] ? 0 : file_size_u(first)); if (run(cmd, zlog, OUTBASE, 6 * 3600, &rc) == 0 && rc == 0) arc_ok = 1; step(NULL); }
   if (zr == 2) {                                                     /* stopped at the floor: remove the partial archive, keep the working folder */
     if (!arc_low) { wchar_t wa[PM + 8]; char pp[PM + 16]; if (!split[0]) { u2wp(ARC, wa, PM); DeleteFileW(wa); snprintf(pp, sizeof pp, "%s.tmp", ARC); u2wp(pp, wa, PM); DeleteFileW(wa); } else for (int part = 1; part < 1000; part++) { snprintf(pp, sizeof pp, "%s.%03d", ARC, part); if (!exists(pp)) break; u2wp(pp, wa, PM); DeleteFileW(wa); } }
+    logf_("ERROR C0F-E001 ARCHIVE | not created: NO_SPACE, the free space reached the floor; the working folder is kept"); finish_times();
     printf("\n==============================================================================\n [C0F] COLLECTION FINISHED - status: PARTIAL (archive not created: NO_SPACE)\n Evidence archive : NOT CREATED (free disk space reached the floor; a partial archive is removed)\n Working folder   : %s   (kept, NOT encrypted: protect it)\n Report (readable): %s\n Collected: %d   Empty: %d   Not found / not applicable: %d   Skipped: %d   Failed/timeout: %d   Partial: %d\n==============================================================================\n", WORK, rep, N_OK, N_EMPTY, N_NOTFOUND, N_SKIPITEM, N_FAIL, N_PART);
-    return 6; }
-  if (!arc_ok) { fprintf(stderr, "ARCHIVE FAILED (7za exit %lu). The working folder is kept, NOT encrypted: %s\n", (unsigned long)rc, WORK); return 6; }
+    support_end("archive NOT created (no space)"); return 6; }
+  if (!arc_ok) { err_row("ARCHIVE", "encrypted archive (7-Zip)", "the archive was not created or its test failed"); finish_times(); support_end("ARCHIVE FAILED"); fprintf(stderr, "ARCHIVE FAILED (7za exit %lu). The working folder is kept, NOT encrypted: %s\n", (unsigned long)rc, WORK); return 6; }
   char repo[PM], cuso[PM], shaf[PM]; snprintf(repo, sizeof repo, "%s\\%s.report.txt", OUTBASE, NAME); snprintf(cuso, sizeof cuso, "%s\\%s.custody.txt", OUTBASE, NAME); snprintf(shaf, sizeof shaf, "%s\\%s.sha256", OUTBASE, NAME);
   FILE *sf = fopen_u(shaf, L"wb"); char shalist[PM] = "";
   if (!split[0]) { file_hash(ARC, sha, md5, &asz); if (sf) fprintf(sf, "%s  %s.7z\n", sha, NAME); }
@@ -621,12 +682,13 @@ int wmain(int argc, wchar_t **wa) {
     asz += sz1; if (part == 1) snprintf(sha, sizeof sha, "%s", h1); if (sf) fprintf(sf, "%s  %s.7z.%03d\n", h1, NAME, part); snprintf(shalist, sizeof shalist, "%d part(s), SHA-256 of each in the .sha256 file", part); }
   if (sf) fclose(sf);
   if (shalist[0]) say("FAT target: %s", shalist);
-  write_texts(repo, cuso, sha, asz, arc_ok);
-  if (!OPT_KEEPWORK) { rmtree(WORK); }
+  logf_("ARCHIVE created and tested, %llu bytes, sha256 %s", (unsigned long long)asz, sha);
+  if (!OPT_KEEPWORK) { step("Removing the working folder"); rmtree(WORK); step(NULL); }
+  finish_times(); write_texts(repo, cuso, sha, asz, arc_ok);
   { char hs[32]; human(asz, hs, 32); printf("\n==============================================================================\n [C0F] COLLECTION FINISHED - status: %s\n", stopped ? "STOPPED BY THE OPERATOR (what was collected is in the archive)" : N_FAIL ? "WITH FAILURES (see failures.csv inside the archive)" : LOWSPACE ? "PARTIAL (low disk space: large items not run)" : N_PART ? "PARTIAL" : "COMPLETE");
-    printf(" Output folder    : %s\n%s%s%s Evidence archive : %s   size: %s\n SHA-256          : %s\n Report (readable): %s\n Custody summary  : %s\n", OUTBASE, HTMLNAME[0] ? " HTML report      : inside the archive, after extracting: " : "", HTMLNAME, HTMLNAME[0] ? "\n" : "", ARC, hs, sha, repo, cuso);
+    printf(" Output folder    : %s\n%s%s%s%s%s Evidence archive : %s   size: %s\n SHA-256          : %s\n Report (readable): %s\n Custody summary  : %s\n", OUTBASE, HTMLNAME[0] ? " HTML report      : inside the archive, after extracting: C0F_" : "", HTMLNAME[0] ? RUNID : "", HTMLNAME[0] ? "\\" : "", HTMLNAME, HTMLNAME[0] ? "\n" : "", ARC, hs, sha, repo, cuso);
     if (!strcmp(PW_SRC, "short hostname")) printf(" Archive password : the short hostname of this system: %s\n", PW); else printf(" Archive password : set by %s\n", PW_SRC);
-    printf(" Collected: %d   Empty: %d   Not found / not applicable: %d   Failed/timeout: %d   Partial: %d\n==============================================================================\n", N_OK, N_EMPTY, N_NOTFOUND, N_FAIL, N_PART); }
-  if (DBGF) { printf(" Debug log        : %s   (not encrypted: holds user names and paths)\n", DBGPATH); fclose(DBGF); DBGF = NULL; }
+    printf(" Collected: %d   Empty: %d   Not found / not applicable: %d   Failed/timeout: %d   Partial: %d\n", N_OK, N_EMPTY, N_NOTFOUND, N_FAIL, N_PART); }
+  { char r[200]; snprintf(r, sizeof r, "%s | OK %d, empty %d, not found %d, skipped %d, failed %d, partial %d", stopped ? "stopped by the operator" : N_FAIL ? "with failures" : LOWSPACE || N_PART ? "partial" : "complete", N_OK, N_EMPTY, N_NOTFOUND, N_SKIPITEM, N_FAIL, N_PART); support_end(r); } printf("==============================================================================\n"); fflush(stdout);
   COLLECTING = 0; return N_FAIL || LOWSPACE || stopped ? 1 : 0;
 }

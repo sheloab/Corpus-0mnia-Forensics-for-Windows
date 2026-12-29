@@ -140,6 +140,15 @@ int ntfs_read_record(ntfs_vol *v, uint64_t rec, uint8_t *buf) {
   return 0;
 }
 
+int ntfs_same_file(ntfs_vol *v, uint64_t rec, uint16_t seq) {
+  uint8_t *buf = (uint8_t *)malloc(v->rec_size); int r;
+  if (!buf) return -1;
+  v->rc_len = 0;
+  r = ntfs_read_record(v, rec, buf);
+  r = r < 0 || r == 2 ? -1 : r ? 0 : (LE16(buf + 0x16) & 1) && LE16(buf + 0x10) == seq;
+  free(buf); return r;
+}
+
 /* walk attributes of one record; cb returns nonzero to stop. Every attribute handed to cb has
  * a complete header (resident >= 0x18, non-resident >= 0x40) and its name inside the attribute. */
 typedef int (*attr_cb)(const uint8_t *a, uint32_t alen, void *u);
