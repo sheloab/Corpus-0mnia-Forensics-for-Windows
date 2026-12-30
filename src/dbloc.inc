@@ -126,12 +126,16 @@ static void db_probe(const char *dir, int depth) {
   else { if (ib) { dbr_add(dir, 'Y', 1, src); down = 0; } if (pv && gl) { dbr_add(dir, 'P', 1, src); down = 0; } if (wt) { dbr_add(dir, 'G', 1, src); down = 0; } if (ms) dbr_add(dir, 'S', 0, src); if (ora || (ctl && dbf)) dbr_add(dir, 'O', 0, src); }
   for (int i = 0; i < ns; i++) { if (down) db_probe(subs[i], depth - 1); free(subs[i]); }
   free(subs); }
+/* one search with its own limit, so that a large drive cannot use up the time of the drives after it; what was not finished is added to cut */
+static void db_probe_one(const char *dir, int depth, char *cut, size_t n) {
+  PB_T0 = GetTickCount(); PB_DIRS = PB_CUT = 0; db_probe(dir, depth);
+  if (PB_CUT) { size_t k = strlen(cut); if (k + strlen(dir) + 3 < n) snprintf(cut + k, n - k, "%s%s", k ? ", " : "", dir); } }
 static void db_discover(void) {
   if (NDBR) return;
   say("Looking for databases on every fixed drive (services, registry, configuration files, folders) ...");
-  dbf_services(); dbf_oracle_reg(); dbf_mssql_reg(); PB_T0 = GetTickCount(); PB_DIRS = PB_CUT = 0;
-  for (char *t = strtok(DB_FOLDERS, ";"); t; t = strtok(NULL, ";")) { while (*t == ' ') t++; size_t l = strlen(t); while (l && (t[l - 1] == ' ' || (t[l - 1] == '\\' && l > 3))) t[--l] = 0; if (!*t) continue; if (!is_dir_u(t)) { say("conf: db_folders: folder not found: %s", t); continue; } db_probe(t, 30); dbr_add(t, 'O', 1, "answers file (db_folders)"); dbr_add(t, 'S', 1, "answers file (db_folders)"); }
-  DWORD m = GetLogicalDrives(); for (int d = 0; d < 26; d++) { if (!(m & (1u << d))) continue; char r[4] = { (char)('A' + d), ':', '\\', 0 }; if (GetDriveTypeA(r) == DRIVE_FIXED) db_probe(r, 12); }
-  if (PB_CUT) say("WARNING: the search for databases stopped at its limit (2 minutes or 300000 folders). A database in an unusual folder may be missing: name its folder in the answers file (db_folders=)."); 
+  dbf_services(); dbf_oracle_reg(); dbf_mssql_reg(); char cut[1024] = "";
+  for (char *t = strtok(DB_FOLDERS, ";"); t; t = strtok(NULL, ";")) { while (*t == ' ') t++; size_t l = strlen(t); while (l && (t[l - 1] == ' ' || (t[l - 1] == '\\' && l > 3))) t[--l] = 0; if (!*t) continue; if (!is_dir_u(t)) { say("conf: db_folders: folder not found: %s", t); continue; } db_probe_one(t, 30, cut, sizeof cut); dbr_add(t, 'O', 1, "answers file (db_folders)"); dbr_add(t, 'S', 1, "answers file (db_folders)"); }
+  DWORD m = GetLogicalDrives(); for (int d = 0; d < 26; d++) { if (!(m & (1u << d))) continue; char r[4] = { (char)('A' + d), ':', '\\', 0 }; if (GetDriveTypeA(r) == DRIVE_FIXED) db_probe_one(r, 12, cut, sizeof cut); }
+  if (cut[0]) say("WARNING: the search for databases was not finished on: %s (limit for each drive: 2 minutes or 300000 folders). A database in an unusual folder there may be missing: name its folder in the answers file (db_folders=) and run c0f.exe --unattended.", cut);
   int c[128] = { 0 }; for (int i = 0; i < NDBR; i++) c[(int)DBR[i].kind]++;
   say("Database folders found: SQL Server %d, MySQL/MariaDB %d, PostgreSQL %d, MongoDB %d, Oracle %d", c['S'], c['Y'], c['P'], c['G'], c['O']); }

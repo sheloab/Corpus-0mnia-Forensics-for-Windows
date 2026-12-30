@@ -23,7 +23,7 @@
 #include "iphlp2.h"
 #include "progress.h"
 
-#define C0F_VERSION "0.4.1"
+#define C0F_VERSION "0.4.2"
 #define OFFICIAL_KEY "RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p"
 #define PM 1040
 #define ITEM_LIMIT_SEC 1800
