@@ -38,6 +38,7 @@ Every step with the expected screen: `docs/STEP-BY-STEP.md`.
 - **In collection** shows the full path of the file in the extracted folder. All paths have a **copy** button. The details of a file show the same.
 - A browser does not tell a page where the chosen folder is on the disk. Open the report from inside the extracted folder to see the full path; from any other place the path starts at the folder you choose.
 - New button **Overview** in the top bar: back to the first page (summary, time used, items without data) from anywhere in the report.
+- The width of every table column can be changed: drag the right edge of its title. A double-click on the edge fits the column to its content.
 
 ## Fixed
 
