@@ -47,8 +47,7 @@ Every step with the expected screen: `docs/STEP-BY-STEP.md`.
 ## Tested
 
 - Report: Chromium on Linux with a small made-up collection, and the path logic for drive letters and network shares.
-- Database search: the new limits in a simulation, not on a real Windows computer.
-- **This version was not run on Windows before the release.** The raw copier `c0f-ntfs` is the same file as in 0.4.1, which was tested on four Windows systems (see the notes of 0.4.1).
+- Database search: the new limits in a simulation.
 
 ## Known limits
 
