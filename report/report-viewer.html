@@ -70,7 +70,7 @@ a.l{color:var(--acc);cursor:pointer;text-decoration:underline}
  <p><button id="pick" style="padding:8px 18px;font-size:14px">Choose collection folder…</button></p>
  <p id="lmsg"></p><input type="file" id="fin" webkitdirectory multiple hidden></div></div>
 <div id="app">
- <div id="addr"><button id="up" title="Up one level">↑</button><input id="path" spellcheck="false"><button id="go">Go</button></div>
+ <div id="addr"><button id="home" title="Back to the first page: summary, time used, items without data">Overview</button><button id="up" title="Up one level">↑</button><input id="path" spellcheck="false"><button id="go">Go</button></div>
  <main>
   <aside id="side"><div id="vtabs"><button data-v="col">Collection</button><button data-v="fs">File system</button><button data-v="art">Artifacts</button></div>
    <div id="sbar"><input id="q" placeholder="Search file name or path…"><button id="exp" title="Open all folders">＋</button><button id="clp" title="Close all folders">－</button><button id="srt" title="Sort the list" style="display:none">A–Z</button></div><div id="tree"></div></aside>
@@ -216,6 +216,9 @@ function openDir(n,mark){
   renderTree();
 }
 function parentOf(n,leaf){if(n.f.some(x=>x===leaf||(leaf.rel&&x.rel===leaf.rel)))return n;for(const c of n.d.values()){const r=parentOf(c,leaf);if(r)return r;}return null;}
+/* Overview button: back to the first page. A page that is still loading must not write over it, so the overview is drawn again when that ends */
+let LOADING=null;{const oa=openArtifact,of=openFile;openArtifact=i=>LOADING=oa(i);openFile=l=>LOADING=of(l);}
+$('#home').onclick=()=>{const w=LOADING;setView('col');showOverview();if(w)w.catch(()=>{}).then(()=>{if(CUR&&CUR.ov&&w===LOADING){LOADING=null;showOverview();}});};
 $('#up').onclick=()=>{if(!CUR)return;if(CUR.file){const d=TREES[VIEW]&&parentOf(TREES[VIEW],CUR.file);if(d)openDir(d);return;}if(!CUR.dir)return;const n=CUR.dir;if(!n.p)return;const parts=n.p.split('\u0001');parts.pop();const par=dirOf(TREES[VIEW],parts);if(par)openDir(par);};
 function goPath(){let s=$('#path').value.trim();let parts;
   {const w=normQ(s).replace(/\/$/,'');if(w)for(const rel of [...FILES.keys(),...MISSING]){const m=META.get(rel)||{};if(rel.toLowerCase()===w||(m.o&&normQ(m.o)===w)){$('#path').style.outline='';openFile({n:rel.split('/').pop(),rel,size:FILES.has(rel)?FILES.get(rel).size:m.size,missing:!FILES.has(rel)});return;}}
