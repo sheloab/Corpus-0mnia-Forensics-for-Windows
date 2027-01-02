@@ -18,13 +18,15 @@ static int read_conf(void) {
   while (fgets(line, sizeof line, f)) {
     char *l = line; if (first && (unsigned char)l[0] == 0xEF && (unsigned char)l[1] == 0xBB && (unsigned char)l[2] == 0xBF) l += 3; first = 0;
     trim_s(l); if (!*l || *l == '#') continue; char *eq = strchr(l, '='); if (!eq) continue; *eq = 0; char *k = l, *v = eq + 1; trim_s(k); trim_s(v);
-    if (!strcmp(k, "memdump")) OPT_NORAM = !yn_conf("memdump", v, !OPT_NORAM);
+    if (!strcmp(k, "memdump") && IMG) { }
+    else if (!strcmp(k, "memdump")) OPT_NORAM = !yn_conf("memdump", v, !OPT_NORAM);
     else if (!strcmp(k, "incident_id")) { if (*v && !case_ok(v)) fprintf(stderr, "[C0F] conf: incident_id has characters other than letters, digits . _ - : the date-time stamp is used\n"); else snprintf(OPT_CASE_S, sizeof OPT_CASE_S, "%s", v); }
     else if (!strcmp(k, "incident_name")) snprintf(OPT_INC_S, sizeof OPT_INC_S, "%s", v);
     else if (!strcmp(k, "collector")) snprintf(OPT_COL_S, sizeof OPT_COL_S, "%s", v);
     else if (!strcmp(k, "output_folder")) { if (*v && _stricmp(v, "default")) snprintf(OUT_ANSWER, sizeof OUT_ANSWER, "%s", v); }
-    else if (!strcmp(k, "containers_images")) OPT_CTRIMG = yn_conf("containers_images", v, OPT_CTRIMG);
+    else if (!strcmp(k, "containers_data") || !strcmp(k, "containers_images")) OPT_CTRDATA = yn_conf(k, v, OPT_CTRDATA);   /* containers_images: the name of this answer up to 0.4.2; images are not saved any more */
     else if (!strcmp(k, "temp_files")) OPT_TEMP = yn_conf("temp_files", v, OPT_TEMP);
+    else if (!strcmp(k, "temp_total_mb")) { long n = atol(v); if (n >= 1) TEMP_TOTAL = (uint64_t)n << 20; else if (*v) fprintf(stderr, "[C0F] conf: temp_total_mb needs a number >= 1\n"); }
     else if (!strcmp(k, "db_forensic")) OPT_DBFOR = yn_conf("db_forensic", v, OPT_DBFOR);
     else if (!strcmp(k, "db_folders")) snprintf(DB_FOLDERS, sizeof DB_FOLDERS, "%s", v);
     else if (!strcmp(k, "archive")) OPT_NOARC = !yn_conf("archive", v, !OPT_NOARC);
@@ -70,9 +72,17 @@ static void ask_secret(const char *prompt, char *out, size_t n) {
 
 /* ---------------------------------------------------------------- what is on this system (decides which questions appear) */
 static int docker_present_w(void) { return exists("C:\\ProgramData\\Docker") || exists("C:\\ProgramData\\DockerDesktop") || exists("C:\\Program Files\\Docker") || exists("C:\\Windows\\System32\\docker.exe"); }
+static int find_exe(const wchar_t *name, const char *hintbase, const wchar_t *hintpat, const wchar_t *sub, char *out, size_t n);
+static int podman_exe(char *o, size_t n) { return find_exe(L"podman.exe", "C:\\Program Files\\RedHat", L"Podman", L".", o, n) || find_exe(L"podman.exe", "C:\\Program Files", L"Podman*", L".", o, n) || find_exe(L"podman.exe", "C:\\Users", L"*", L"AppData\\Local\\Programs\\Podman", o, n); }
+static int podman_present_w(void) {   /* the program, or its data in a user profile */
+  char o[PM]; if (podman_exe(o, sizeof o)) return 1;
+  WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(L"C:\\Users\\*", &fd); int yes = 0; if (h == INVALID_HANDLE_VALUE) return 0;
+  do { wchar_t t[PM]; if (fd.cFileName[0] == L'.') continue; _snwprintf(t, PM, L"C:\\Users\\%ls\\.local\\share\\containers\\podman", fd.cFileName); if (GetFileAttributesW(t) != INVALID_FILE_ATTRIBUTES) yes = 1; } while (!yes && FindNextFileW(h, &fd));
+  FindClose(h); return yes; }
 static int db_dir_has(const char *base, const wchar_t *pat) {
   wchar_t w[PM], wb[PM]; WIN32_FIND_DATAW fd; u2w(base, wb, PM); _snwprintf(w, PM, L"%ls\\%ls", wb, pat); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return 0; FindClose(h); return 1; }
 static int db_present_w(int kind) { /* 1 = SQL Server, 2 = MySQL/MariaDB, 3 = PostgreSQL, 0 = any */
+  if (IMG) return kind ? 0 : db_kind('S') || db_kind('L') || db_kind('Y') || db_kind('P') || db_kind('O') || db_kind('G');   /* files only: no login is asked */
   int ms = db_kind('S') || db_kind('L') || (exists("C:\\Program Files\\Microsoft SQL Server") && db_dir_has("C:\\Program Files\\Microsoft SQL Server", L"MSSQL*"));
   int my = db_kind('Y') || exists("C:\\ProgramData\\MySQL") || db_dir_has("C:\\Program Files", L"MariaDB*") || db_dir_has("C:\\Program Files", L"MySQL*");
   int pg = db_kind('P') || exists("C:\\Program Files\\PostgreSQL");
@@ -103,9 +113,10 @@ static void ask_all(void) {
   snprintf(st2, sizeof st2, "%04d-%02d-%02d %02d:%02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
   MEMORYSTATUSEX ms; memset(&ms, 0, sizeof ms); ms.dwLength = sizeof ms; GlobalMemoryStatusEx(&ms); char rs[32]; human(ms.ullTotalPhys, rs, 32);
   printf("\n[C0F] QUESTIONS - press Enter after each answer. Enter alone takes the default shown.\n\n");
-  printf(" 1. MEMORY DUMP\n    Installed memory (RAM): %s. A memory dump needs about the SAME amount (%s) of EXTRA free storage on the output drive,\n    and it is the slowest part (can take more than 30 minutes on a large server).\n"
+  if (IMG) printf(" 1. MEMORY DUMP: not asked, a disk image has no memory\n");
+  else { printf(" 1. MEMORY DUMP\n    Installed memory (RAM): %s. A memory dump needs about the SAME amount (%s) of EXTRA free storage on the output drive,\n    and it is the slowest part (can take more than 30 minutes on a large server).\n"
          "    Press Enter = TAKE the memory dump.  Type N = skip it (everything else is still collected).\n", rs, rs);
-  OPT_NORAM = !ask_yn("    Take the memory dump? [Y/N] (Enter = Y): ", 1, 0);
+  OPT_NORAM = !ask_yn("    Take the memory dump? [Y/N] (Enter = Y): ", 1, 0); }
   printf("\n 2. INCIDENT ID\n");
   for (;;) { snprintf(in, sizeof in, "    Incident ID (letters, digits . _ -  max 64), Enter = %s: ", st1); ask_line(in, in, sizeof in); if (!in[0]) { OPT_CASE_S[0] = 0; break; } if (case_ok(in)) { snprintf(OPT_CASE_S, sizeof OPT_CASE_S, "%s", in); break; } printf("    Only letters, digits, dot, underscore, dash (max 64). Try again.\n"); }
   printf(" 3. INCIDENT NAME\n"); snprintf(in, sizeof in, "    Incident name (free text), Enter = C0F for Windows on %s: ", st2); ask_line(in, in, sizeof in); snprintf(OPT_INC_S, sizeof OPT_INC_S, "%s", in);
@@ -118,10 +129,11 @@ static void ask_all(void) {
       char q[PM + 64]; snprintf(q, sizeof q, "    Use '%s' as the output folder? [Y/N] (Enter = Y): ", in); if (ask_yn(q, 1, 0)) { snprintf(OUT_ANSWER, sizeof OUT_ANSWER, "%s", in); done = 2; } else done = 0; }
     if (done == 2) break;
   }
-  if (docker_present_w()) {
-    printf("\n 6. CONTAINERS\n    C0F always collects the container configuration (daemon and Docker Desktop settings, container config and logs, client config).\n"
-           "    It can also take the container filesystems, the images and the volume data. This is BIG (often many GB) and slow.\n");
-    OPT_CTRIMG = ask_yn("    Also collect the container filesystems, images and volume data? [Y/N] (Enter = N, no answer in 2 minutes = N): ", 0, 120);
+  char dkp[PM]; snprintf(dkp, sizeof dkp, "%s\\ProgramData\\Docker", DRV);
+  if (IMG ? exists(dkp) : docker_present_w() || podman_present_w()) {
+    printf("\n 6. CONTAINERS (Docker, Podman)\n    C0F always collects the container configuration (settings, container details and logs, image details and history, client config).\n"
+           "    It can also take the container filesystems and the volume data. This is BIG (often many GB) and slow. Images are not saved.\n");
+    OPT_CTRDATA = ask_yn("    Also collect the container filesystems and volume data? [Y/N] (Enter = N, no answer in 2 minutes = N): ", 0, 120);
   }
   if (db_present_w(0)) {
     printf("\n 7. DATABASE FORENSIC DATA\n    C0F always collects what needs no database login (configuration, error and audit logs, client files).\n"
@@ -188,38 +200,84 @@ static void live_time(void) {
   char det[160]; snprintf(det, sizeof det, "%d of 12 time evidence files have content (w32tm, time zone, time-change events, third-party time services); the time service logs and product configuration are in the raw copy (RAW-TIME)", n);
   item("LIVE-TIME", "time evidence (w32tm, time zone, time-change events, time-sync products)", n ? "OK" : "EMPTY", det);
 }
-static void live_containers(void) {
-  char dk[PM]; if (!find_exe(L"docker.exe", "C:\\Program Files\\Docker", L"Docker", L"resources\\bin", dk, sizeof dk) && !find_exe(L"docker.exe", "C:\\Program Files", L"Docker", L".", dk, sizeof dk)) {
-    item("LIVE-CTR", "Docker state (version, containers, images, networks, volumes)", "NOT_FOUND", docker_present_w() ? "docker.exe not found, but Docker folders exist on this system: see RAW-DOCKER" : "docker.exe not found: no Docker on this system"); return; }
-  char d[PM], o[PM], cmd[2 * PM]; DWORD rc; snprintf(d, sizeof d, "%s\\live\\docker", WORK); dir_make(d);
-  struct { const char *file, *args; } T[] = { { "version.txt", "version" }, { "info.txt", "info" }, { "ps-a.txt", "ps -a --no-trunc --size" }, { "images.txt", "images -a --digests --no-trunc" }, { "networks.txt", "network ls --no-trunc" }, { "volumes.txt", "volume ls" }, { "system-df.txt", "system df -v" } };
-  int n = 0; for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) { snprintf(o, sizeof o, "%s\\%s", d, T[i].file); snprintf(cmd, sizeof cmd, "\"%s\" %s", dk, T[i].args); rc = 1; run(cmd, o, NULL, 120, &rc); if (rc == 0 && file_has_lines(o)) n++; }
-  /* inspect every container and image */
-  char ids[PM]; snprintf(ids, sizeof ids, "%s\\ids-containers.txt", d); snprintf(cmd, sizeof cmd, "\"%s\" ps -a -q --no-trunc", dk); rc = 1; run(cmd, ids, NULL, 60, &rc);
-  char od[PM]; snprintf(od, sizeof od, "%s\\inspect", d); dir_make(od); FILE *f = fopen_u(ids, L"rb"); char id[128]; int nc = 0;
-  while (f && fgets(id, sizeof id, f)) { trim_s(id); if (strlen(id) < 12) continue; for (int k = 0; id[k]; k++) if (!isalnum((unsigned char)id[k])) { id[0] = 0; break; } if (!id[0]) continue;
-    snprintf(o, sizeof o, "%s\\%.12s.json", od, id); snprintf(cmd, sizeof cmd, "\"%s\" inspect %s", dk, id); rc = 1; run(cmd, o, NULL, 60, &rc);
-    snprintf(o, sizeof o, "%s\\%.12s.log", od, id); snprintf(cmd, sizeof cmd, "\"%s\" logs --timestamps %s", dk, id); rc = 1; run(cmd, o, NULL, 120, &rc); nc++; }
+#define CTR_MAX 2000
+static void dir_make_live(const char *n) { char p[PM]; snprintf(p, sizeof p, "%s\\live\\%s", WORK, n); dir_make(p); }
+/* ---- containers: Docker and Podman. Only questions are asked: nothing is started. Container images are not saved (they can be pulled again by
+ * their digest); their details and history are. Container file systems and volume data only when the question was answered Y. */
+typedef struct { int files, ctr, img, exp, expbad, low, code; } ctrs;
+static int id_ok(const char *s, int hex) { if (!*s) return 0; for (; *s; s++) if (!isalnum((unsigned char)*s) && (hex || !strchr("_.-", *s))) return 0; return 1; }
+/* the lines of a list command, each once; "sha256:" is cut off */
+static char **ctr_ids(const char *exe, const char *args, const char *file, int hex, int *n) {
+  char cmd[2 * PM], id[300]; DWORD rc = 1; *n = 0; snprintf(cmd, sizeof cmd, "\"%s\" %s", exe, args); run(cmd, file, NULL, 60, &rc); char **v = (char **)calloc(CTR_MAX, sizeof *v); FILE *f = rc == 0 && v ? fopen_u(file, L"rb") : NULL;
+  while (f && *n < CTR_MAX && fgets(id, sizeof id, f)) { trim_s(id); if (!strncmp(id, "sha256:", 7)) memmove(id, id + 7, strlen(id + 7) + 1); if (!id_ok(id, hex) || (hex && strlen(id) < 12)) continue; int dup = 0; for (int i = 0; i < *n; i++) if (!strcmp(v[i], id)) { dup = 1; break; } if (!dup && (v[*n] = _strdup(id)) != NULL) (*n)++; }
   if (f) fclose(f);
-  int nsave = 0, nexp = 0, nexpbad = 0;
-  int ctr_low = OPT_CTRIMG && space_low(0);
-  if (OPT_CTRIMG && !ctr_low) {                                       /* only when the question was answered Y: big and slow */
+  return v; }
+static void ids_free(char **v, int n) { if (!v) return; for (int i = 0; i < n; i++) free(v[i]); free(v); }
+static void ctr_del(const char *p) { wchar_t w[PM]; u2wp(p, w, PM); DeleteFileW(w); }
+static void ctr_engine(const char *exe, int podman, ctrs *r) {
+  static const struct { const char *file, *args; int who; } T[] = { { "version.txt", "version", 0 }, { "info.txt", "info", 0 }, { "ps-a.txt", "ps -a --no-trunc --size", 0 }, { "images.txt", "images -a --digests --no-trunc", 0 }, { "networks.txt", "network ls --no-trunc", 0 }, { "volumes.txt", "volume ls", 0 }, { "system-df.txt", "system df -v", 0 },
+    { "contexts.txt", "context ls", 1 }, { "machines.txt", "machine list", 2 }, { "connections.txt", "system connection list", 2 }, { "pods.txt", "pod ps --no-trunc", 2 } };
+  char d[PM], o[PM], od[PM], ids[PM], cmd[2 * PM]; DWORD rc; int n; char **v; memset(r, 0, sizeof *r); snprintf(d, sizeof d, "%s\\live\\%s", WORK, podman ? "podman" : "docker"); dir_make(d);
+  for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) { if (T[i].who && T[i].who != (podman ? 2 : 1)) continue;
+    snprintf(o, sizeof o, "%s\\%s", d, T[i].file); snprintf(cmd, sizeof cmd, "\"%s\" %s", exe, T[i].args); rc = 1; run(cmd, o, NULL, 120, &rc); if (rc == 0 && file_has_lines(o)) r->files++; if (i == 2) r->code = (int)rc; if (STOP) return; }
+  /* every container: details and log */
+  snprintf(od, sizeof od, "%s\\inspect", d); dir_make(od); snprintf(ids, sizeof ids, "%s\\ids-containers.txt", d); char **cv = ctr_ids(exe, "ps -a -q --no-trunc", ids, 1, &n); int nc = n;
+  for (int i = 0; i < nc && !STOP; i++) { snprintf(o, sizeof o, "%s\\%.12s.json", od, cv[i]); snprintf(cmd, sizeof cmd, "\"%s\" inspect %s", exe, cv[i]); rc = 1; run(cmd, o, NULL, 60, &rc); if (rc == 0) r->ctr++;
+    snprintf(o, sizeof o, "%s\\%.12s.log", od, cv[i]); snprintf(cmd, sizeof cmd, "\"%s\" logs --timestamps %s", exe, cv[i]); rc = 1; run(cmd, o, NULL, 120, &rc);
+    snprintf(o, sizeof o, "%s\\%.12s-changes.txt", od, cv[i]); snprintf(cmd, sizeof cmd, "\"%s\" diff %s", exe, cv[i]); rc = 1; run(cmd, o, NULL, 120, &rc); if (rc != 0) ctr_del(o); }
+  /* every image: details (digests, entry point, environment) and the commands that built it */
+  snprintf(od, sizeof od, "%s\\images", d); dir_make(od); snprintf(ids, sizeof ids, "%s\\ids-images.txt", d); v = ctr_ids(exe, "images -a -q --no-trunc", ids, 1, &n);
+  for (int i = 0; i < n && !STOP; i++) { snprintf(o, sizeof o, "%s\\%.12s.json", od, v[i]); snprintf(cmd, sizeof cmd, "\"%s\" image inspect %s", exe, v[i]); rc = 1; run(cmd, o, NULL, 60, &rc); if (rc == 0) r->img++;
+    snprintf(o, sizeof o, "%s\\%.12s-history.txt", od, v[i]); snprintf(cmd, sizeof cmd, "\"%s\" history --no-trunc %s", exe, v[i]); rc = 1; run(cmd, o, NULL, 60, &rc); }
+  ids_free(v, n);
+  /* networks and volumes by name */
+  static const struct { const char *list, *verb, *dir; } N[] = { { "network ls -q", "network inspect", "networks" }, { "volume ls -q", "volume inspect", "volumes" } };
+  for (int k = 0; k < 2; k++) { snprintf(od, sizeof od, "%s\\%s", d, N[k].dir); dir_make(od); snprintf(ids, sizeof ids, "%s\\ids-%s.txt", d, N[k].dir); v = ctr_ids(exe, N[k].list, ids, 0, &n);
+    for (int i = 0; i < n && !STOP; i++) { if (v[i][0] == '-' || v[i][0] == '.') continue; snprintf(o, sizeof o, "%s\\%.80s.json", od, v[i]); snprintf(cmd, sizeof cmd, "\"%s\" %s %s", exe, N[k].verb, v[i]); rc = 1; run(cmd, o, NULL, 60, &rc); }
+    ids_free(v, n); }
+  if (OPT_CTRDATA && !(r->low = space_low(0))) {                      /* big and slow */
     char sd[PM]; snprintf(sd, sizeof sd, "%s\\raw\\containers", WORK); dir_make(sd);
-    snprintf(ids, sizeof ids, "%s\\ids-images.txt", d); snprintf(cmd, sizeof cmd, "\"%s\" images -a -q --no-trunc", dk); rc = 1; run(cmd, ids, NULL, 60, &rc); f = fopen_u(ids, L"rb");
-    while (f && fgets(id, sizeof id, f)) { trim_s(id); char *c = strchr(id, ':'); if (c) memmove(id, c + 1, strlen(c)); if (strlen(id) < 12) continue; int bad = 0; for (int k = 0; id[k]; k++) if (!isalnum((unsigned char)id[k])) bad = 1; if (bad) continue;
-      snprintf(o, sizeof o, "%s\\image-%.12s.tar", sd, id); snprintf(cmd, sizeof cmd, "\"%s\" save -o \"%s\" %s", dk, o, id); rc = 1; RUN_GUARD = 1; int gr = run(cmd, NULL, NULL, 4 * 3600, &rc); RUN_GUARD = 0; if (gr == 2) { wchar_t wo2[PM]; u2wp(o, wo2, PM); DeleteFileW(wo2); ctr_low = 1; break; } if (gr == 0 && rc == 0) nsave++; }
-    if (f) fclose(f);
-    snprintf(ids, sizeof ids, "%s\\ids-containers.txt", d); f = fopen_u(ids, L"rb");
-    while (f && fgets(id, sizeof id, f)) { trim_s(id); if (strlen(id) < 12) continue; int bad = 0; for (int k = 0; id[k]; k++) if (!isalnum((unsigned char)id[k])) bad = 1; if (bad) continue;
-      snprintf(o, sizeof o, "%s\\container-%.12s.tar", sd, id); snprintf(cmd, sizeof cmd, "\"%s\" export -o \"%s\" %s", dk, o, id); rc = 1; RUN_GUARD = 1; int gr = run(cmd, NULL, NULL, 4 * 3600, &rc); RUN_GUARD = 0; if (gr == 2) { wchar_t wo2[PM]; u2wp(o, wo2, PM); DeleteFileW(wo2); ctr_low = 1; break; } if (gr == 0 && rc == 0) nexp++; else { nexpbad++; wchar_t wo3[PM]; u2wp(o, wo3, PM); DeleteFileW(wo3); } }
-    if (f) fclose(f);
-  }
-  char det[480]; snprintf(det, sizeof det, "%d state files, %d containers inspected%s", n, nc, OPT_CTRIMG ? "" : "; images, container filesystems and volume data skipped by your answer");
-  if (OPT_CTRIMG) { size_t L = strlen(det); snprintf(det + L, sizeof det - L, "; %d images saved, %d container filesystems exported", nsave, nexp); }
-  int wctr = exists("C:\\ProgramData\\Docker\\windowsfilter");
-  if (nexpbad) { size_t L = strlen(det); snprintf(det + L, sizeof det - L, "; %d not exported%s", nexpbad, wctr ? " (Docker cannot export Windows containers: their writable layer sandbox.vhdx is copied by RAW-CTRVOL)" : ""); }
-  if (ctr_low) { size_t L = strlen(det); snprintf(det + L, sizeof det - L, "; NO_SPACE: images and filesystems not complete"); }
-  item("LIVE-CTR", "Docker state (version, containers, images, networks, volumes)", ctr_low || (nexpbad && !wctr) ? "PARTIAL" : n ? "OK" : "EMPTY", det);
+    for (int i = 0; i < nc && !STOP; i++) { snprintf(o, sizeof o, "%s\\%scontainer-%.12s.tar", sd, podman ? "podman-" : "", cv[i]); snprintf(cmd, sizeof cmd, "\"%s\" export -o \"%s\" %s", exe, o, cv[i]); rc = 1; RUN_GUARD = 1; int gr = run(cmd, NULL, NULL, 4 * 3600, &rc); RUN_GUARD = 0;
+      if (gr == 2) { ctr_del(o); r->low = 1; break; } if (gr == 0 && rc == 0) r->exp++; else { r->expbad++; ctr_del(o); } } }
+  ids_free(cv, nc); }
+/* the disk files of the Podman machine (a small Linux system that holds the images and containers): listed, not copied */
+static int podman_disks(const char *dir, int depth, FILE **f) {
+  char p[PM]; wchar_t w[PM]; WIN32_FIND_DATAW fd; int n = 0; snprintf(p, sizeof p, "%s\\*", dir); u2wp(p, w, PM); HANDLE h = FindFirstFileW(w, &fd); if (h == INVALID_HANDLE_VALUE) return 0;
+  do { char nm[800]; w2u(fd.cFileName, nm, sizeof nm); if (!strcmp(nm, ".") || !strcmp(nm, "..") || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue; snprintf(p, sizeof p, "%s\\%s", dir, nm); size_t l = strlen(nm);
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (depth) n += podman_disks(p, depth - 1, f); } else if (l > 5 && (!_stricmp(nm + l - 5, ".vhdx") || (l > 7 && !_stricmp(nm + l - 7, ".tar.xz")))) { char t[48]; ft_str(&fd.ftLastWriteTime, t, sizeof t); if (!*f) { dir_make_live("podman"); *f = csvopen("podman\\machine-disks.csv", "path,bytes,modified_utc"); } if (*f) { csvq(*f, p); fprintf(*f, ",%llu,%s\n", ((unsigned long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow, t); n++; } } } while (FindNextFileW(h, &fd));
+  FindClose(h); return n; }
+/* docker.exe and podman.exe run with the rights of C0F (administrator). In Program Files only an administrator can change them. A program in any other folder
+ * (installed for one user) could have been replaced, or have a harmful DLL beside it: it is started only as a copy in the C0F folder, and only when its signature is
+ * valid. 0 = start it where it is, 1 = exe is now the copy (to delete), -1 = not started */
+static char RUNCP[PM], RUNCP_SG[300]; static int RUNCP_OK;
+static DWORD cpg_job(void) { char st[80]; const char *k; HANDLE h = open_ro(RUNCP); RUNCP_OK = 0; if (h == INVALID_HANDLE_VALUE) return 0; sig_check(h, RUNCP, st, sizeof st, RUNCP_SG, sizeof RUNCP_SG, &k); CloseHandle(h); RUNCP_OK = !strcmp(st, "valid"); return 0; }
+static int ctr_prog(char *exe, int podman, char *note, size_t nn) {
+  const char *q = exe[0] && exe[1] == ':' ? exe + 2 : ""; note[0] = 0;
+  if (toupper((unsigned char)exe[0]) == toupper((unsigned char)DRV[0]) && (!_strnicmp(q, "\\Program Files\\", 15) || !_strnicmp(q, "\\Program Files (x86)\\", 21) || !_strnicmp(q, "\\Windows\\System32\\", 18))) return 0;
+  const char *nm = podman ? "podman" : "docker"; wchar_t s[PM], t[PM]; dir_make_live(nm); snprintf(RUNCP, sizeof RUNCP, "%s\\live\\%s\\%s.exe", WORK, nm, nm); RUNCP_OK = 0; RUNCP_SG[0] = 0; u2wp(exe, s, PM); u2wp(RUNCP, t, PM);
+  if (!CopyFileW(s, t, FALSE)) { snprintf(note, nn, "%.200s is outside Program Files and could not be copied for a check: not started", exe); return -1; }
+  if (vis_run(cpg_job, 60) != 0 || !RUNCP_OK) { ctr_del(RUNCP); snprintf(note, nn, "%.200s is outside Program Files and has no valid signature: not started", exe); return -1; }
+  snprintf(note, nn, "started from a checked copy of %.200s (signed by %.80s)", exe, RUNCP_SG); snprintf(exe, PM, "%s", RUNCP); return 1; }
+static int docker_exe(char *o, size_t n) { return find_exe(L"docker.exe", "C:\\Program Files\\Docker", L"Docker", L"resources\\bin", o, n) || find_exe(L"docker.exe", "C:\\Program Files", L"Docker", L".", o, n); }
+static void live_containers(void) {
+  const char *what = "Docker and Podman state (version, containers, images, networks, volumes)"; char dk[PM], pm[PM], det[900] = ""; ctrs r; size_t L = 0; int st = 0 /* 1 answered, 2 problem */, hd = docker_exe(dk, sizeof dk), hp = podman_exe(pm, sizeof pm); FILE *pf = NULL; int np = 0;
+  for (int i = 0; i < NPROF; i++) { char p[PM]; snprintf(p, sizeof p, "%s\\.local\\share\\containers\\podman\\machine", PROF[i]); np += podman_disks(p, 5, &pf); snprintf(p, sizeof p, "%s\\AppData\\Local\\containers\\podman\\machine", PROF[i]); np += podman_disks(p, 5, &pf); }
+  if (pf) fclose(pf);
+  if (!hd && !hp) { item("LIVE-CTR", what, "NOT_FOUND", docker_present_w() || podman_present_w() ? "docker.exe and podman.exe not found, but their folders exist on this system: see RAW-DOCKER" : "no Docker and no Podman on this system"); return; }
+  for (int k = 0; k < 2 && !STOP; k++) { if (!(k ? hp : hd)) continue;
+    const char *nm = k ? "Podman" : "Docker"; char *ex = k ? pm : dk, note[420]; int cp = ctr_prog(ex, k, note, sizeof note);
+    if (cp < 0) { st |= 2; L += (size_t)snprintf(det + L, sizeof det - L, "%s%s: %s", L ? "; " : "", nm, note); if (L >= sizeof det) L = sizeof det - 1; continue; }
+    ctr_engine(ex, k, &r); if (cp) ctr_del(ex);
+    if (r.code) L += (size_t)snprintf(det + L, sizeof det - L, "%s%s: installed, but its service did not answer (not running, or it belongs to another user); %d state files", L ? "; " : "", nm, r.files);
+    else { st |= 1; L += (size_t)snprintf(det + L, sizeof det - L, "%s%s: %d state files, %d containers and %d images inspected", L ? "; " : "", nm, r.files, r.ctr, r.img);
+      if (OPT_CTRDATA && L < sizeof det) L += (size_t)snprintf(det + L, sizeof det - L, ", %d container filesystems exported", r.exp); }
+    if (r.expbad && L < sizeof det) { int w = !k && exists("C:\\ProgramData\\Docker\\windowsfilter"); if (!w) st |= 2; L += (size_t)snprintf(det + L, sizeof det - L, ", %d not exported%s", r.expbad, w ? " (Docker cannot export Windows containers: their writable layer sandbox.vhdx is copied by RAW-CTRVOL)" : ""); }
+    if (cp && L < sizeof det) L += (size_t)snprintf(det + L, sizeof det - L, ", %s", note);
+    if (r.low && L < sizeof det) { st |= 2; L += (size_t)snprintf(det + L, sizeof det - L, ", NO_SPACE: filesystems not complete"); }
+    if (L >= sizeof det) L = sizeof det - 1; }
+  if (np && L + 90 < sizeof det) L += (size_t)snprintf(det + L, sizeof det - L, "; %d Podman machine disk file(s) listed in machine-disks.csv, not copied", np);
+  if (L + 90 < sizeof det) snprintf(det + L, sizeof det - L, "; images are not saved%s", OPT_CTRDATA ? "" : "; filesystems and volume data skipped by your answer");
+  item("LIVE-CTR", what, st & 2 ? "PARTIAL" : st & 1 ? "OK" : "EMPTY", det);
 }
 static void db_query(const char *label, const char *exe, const char *args, const char *envk, const char *envv, const char *outname, int *ok) {
   char o[PM], cmd[2 * PM]; DWORD rc = 1; snprintf(o, sizeof o, "%s\\live\\db\\%s", WORK, outname); snprintf(cmd, sizeof cmd, "\"%s\" %s", exe, args);

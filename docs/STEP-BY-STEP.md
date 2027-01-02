@@ -67,7 +67,7 @@ Press Enter after each answer. **Enter alone always takes the default.** The ord
 | 4.3 | **Incident name:** type a short name, e.g. `Case on XYZ123. Ltd`, and Enter. Enter alone = `C0F for Windows on <date time>` | question 4 |
 | 4.4 | **Collector name:** type your name and Enter. Enter alone = `anonymous` | question 5 with the default folder |
 | 4.5 | **Output folder:** press **Enter** to keep the default (kit folder + host name). To choose another one: type `N`, type the path, e.g. `E:\case1`, then `Y` | the next question, or the warning screen |
-| 4.6 | **Containers?** (asked only when Docker is found) Enter or `N` = configuration only; `Y` = also images, filesystems and volumes (big, slow) | no answer in 2 minutes counts as `N` |
+| 4.6 | **Containers?** (asked only when Docker or Podman is found) Enter or `N` = configuration, details and logs; `Y` = also the container filesystems and volumes (big, slow). Images are not saved | no answer in 2 minutes counts as `N` |
 | 4.7 | **Database forensic data?** (asked only when a database is found) Enter or `N` = configuration and logs only; `Y` = also transaction logs, data files, and live sessions with a login you type. No table contents are read; the login is never written to disk | no answer in 2 minutes counts as `N` |
 
 ## Step 5 - confirm the start
@@ -170,7 +170,7 @@ More questions and the file that answers them:
 | Which drivers are loaded, and can unsigned drivers load? | `live\kernel-modules.csv`, `live\kernel-state.csv` |
 | Which scheduled tasks exist, what do they run, is one hidden? | `live\scheduled-tasks.csv` (column `note`) |
 | Does WMI start a program when an event happens? | `live\wmi-subscriptions.csv` |
-| Which updates are installed? Is BitLocker on? | `live\hotfixes.csv`, `live\bitlocker.csv` |
+| Which updates are installed? Is BitLocker on? | `live\hotfixes.csv`, `live\bitlocker.csv` (also the lock state and the kinds of key protectors) |
 | What did Defender detect, is it switched on? | `live\defender-status.csv`, `live\defender-detections.csv`, `live\defender-threats.csv` |
 | Which passwords and cookies did the browsers of every account store? | open the report, **Artifacts**: `Saved logins (browser)` and `Browser cookies` (entries that cannot be opened say `NOT decrypted` with the reason). Chrome, Edge, Brave, Vivaldi and Opera data opens only for accounts that are **logged on** during the run, so do not log users off before you start |
 | Which drives are attached, and which were connected before (by whom, when)? | `live\drives.csv`, `live\physical-disks.csv`, `parsed\drive-history.csv`, `parsed\drive-events.csv` |
@@ -243,7 +243,7 @@ x:\C0F-WIN-0.4.1\C0F-KIT>C0F
 
 [C0F] Case ID: CASE-001 | Incident: C0F for Windows on 2026-12-28 12:58:27 | Collector: anonymous
 [C0F] RAW-DBFOR    SKIPPED    database forensic files: SQL Server data, tempdb, transaction logs (.ldf), audit files and backups; MySQL/MariaDB redo, undo and data files; PostgreSQL data folder; Oracle redo and archive logs, control and parameter files; MongoDB data (any drive and folder)
-[C0F] RAW-CTRVOL   SKIPPED    container volume data (Docker volumes folder) and the writable layer of every Windows container (sandbox.vhdx)
+[C0F] RAW-CTRVOL   SKIPPED    container volume data (Docker volumes folder, Podman volumes of a user) and the writable layer of every Windows container (sandbox.vhdx)
 
 ==============================================================================
   READ THIS BEFORE YOU CONTINUE
@@ -265,7 +265,7 @@ Type YES to start or NO to exit/quit (Ctrl+C or X also exits): YES
 [C0F] Collection started 2026-12-28T20:58:42Z
 [C0F] Security products found: Microsoft Defender version 4.18.26110.10, Windows Endpoint Security Platform version 0.1.0.0
 [C0F] MEM-RAM      SKIPPED    RAM image (WinPmem)
-[C0F] LIVE-SYS     OK         system facts (OS, host, time, memory)
+[C0F] LIVE-SYS     OK         system facts (OS, host, time, time zone, last boot, hardware, PowerShell)
 [C0F] LIVE-SEC     OK         security products with version (antivirus, EDR)
 [C0F] LIVE-PROC    OK         process list
 [C0F] LIVE-NET     OK         network connections with owning process (IPv4 and IPv6)
@@ -276,7 +276,7 @@ Type YES to start or NO to exit/quit (Ctrl+C or X also exits): YES
 [C0F] LIVE-INJ     OK         injected code, hidden program images and changed system libraries in memory
 [C0F] LIVE-HND     OK         open handles of every process, named pipes
 [C0F] LIVE-KRN     OK         loaded kernel modules and kernel trust state
-[C0F] LIVE-NET2    OK         adapters, ARP, routes, DNS cache, shares, sessions
+[C0F] LIVE-NET2    OK         adapters, ARP, routes, DNS cache, shares, sessions, logons
 [C0F] LIVE-SVC     OK         services (all, with start type)
 [C0F] LIVE-DRV     OK         drives, volumes and disks attached now
 [C0F] LIVE-ACC     OK         local accounts, groups and group members
@@ -290,7 +290,7 @@ Type YES to start or NO to exit/quit (Ctrl+C or X also exits): YES
 [C0F] LIVE-RP      EMPTY      system restore points and shadow copies
 [C0F] LIVE-ENV     OK         environment variables of the collector
 [C0F] LIVE-TIME    OK         time evidence (w32tm, time zone, time-change events, time-sync products)
-[C0F] LIVE-CTR     NOT_FOUND  Docker state (version, containers, images, networks, volumes)
+[C0F] LIVE-CTR     NOT_FOUND  Docker and Podman state (version, containers, images, networks, volumes)
 [C0F] LIVE-DB      SKIPPED    database live queries (sessions, accounts, privileges)
 [C0F] Live state finished in 1m32s | total 1m33s
 ```
@@ -309,47 +309,47 @@ The lines that stay on the screen:
 ```
 [C0F] Copying 1320 raw files (one pass per volume) ...
 [C0F] Raw copy: 1320 of 1320 files handled, 2.10 GB, 0 failed
-[C0F] RAW-HIVES    OK         registry hives with transaction logs (SYSTEM, SOFTWARE, SAM, SECURITY, DEFAULT, COMPONENTS, DRIVERS, BBI, ELAM, Amcache, service accounts)
+[C0F] RAW-HIVES    OK         registry hives with transaction logs and transaction files (SYSTEM, SOFTWARE, SAM, SECURITY, DEFAULT, COMPONENTS, DRIVERS, BBI, ELAM, Amcache, service accounts)
 [C0F] RAW-REGBACK  NOT_FOUND  registry backup (RegBack) and old copies
-[C0F] RAW-USERHIVES OK         user and service-account registry hives (NTUSER.DAT, UsrClass.dat) with logs
+[C0F] RAW-USERHIVES OK         user and service-account registry hives (NTUSER.DAT, UsrClass.dat) with logs and transaction files (.blf, .regtrans-ms)
 [C0F] RAW-EVTX     OK         event logs: everything under winevt (all *.evtx in Logs and every sub-folder, traces) and *.evt on Windows 2003
-[C0F] RAW-NTFSMETA OK         NTFS metadata files ($LogFile, $MFTMirr, $Boot, $Bitmap, $Secure:$SDS)
+[C0F] RAW-NTFSMETA OK         NTFS metadata files ($LogFile, $MFTMirr, $Boot, $Bitmap, $Secure:$SDS, $UsnJrnl:$Max, $Tops:$T)
 [C0F] RAW-PREFETCH OK         Prefetch files (*.pf)
-[C0F] RAW-SRUM     OK         SRUM database
+[C0F] RAW-SRUM     OK         SRUM database with every transaction log
 [C0F] RAW-EXEC     OK         Amcache helpers, RecentFileCache, PCA program compatibility records, Timeline
-[C0F] RAW-LNK      OK         recent files: LNK, Jump Lists (Automatic/Custom Destinations), Office recent
+[C0F] RAW-LNK      OK         recent files: LNK, Jump Lists (Automatic/Custom Destinations), Office recent; shortcuts on the Desktop and in the Start Menu
 [C0F] RAW-THUMB    OK         thumbnail caches (thumbcache_*.db)
-[C0F] RAW-SEARCH   OK         Windows Search database
-[C0F] RAW-TASKS    OK         scheduled tasks (task XML files)
+[C0F] RAW-SEARCH   OK         Windows Search database (computer and each user)
+[C0F] RAW-TASKS    OK         scheduled tasks (task XML files, old .job files, old task log, PowerShell scheduled jobs)
 [C0F] RAW-WMI      OK         WMI repository (permanent event subscriptions live here)
 [C0F] RAW-STARTUP  OK         Startup folders (all users and each user)
-[C0F] RAW-GPO      NOT_FOUND  Group Policy files
-[C0F] RAW-PSHIST   NOT_FOUND  PowerShell history (PSReadLine) and profiles
+[C0F] RAW-GPO      NOT_FOUND  Group Policy files and history
+[C0F] RAW-PSHIST   NOT_FOUND  PowerShell history (PSReadLine), profiles and ISE autosave files
 [C0F] RAW-ETC      OK         drivers\etc (hosts, services, networks, protocol, lmhosts)
 [C0F] RAW-WLAN     NOT_FOUND  Wi-Fi profiles
 [C0F] RAW-USB      OK         device installation logs (setupapi), also the older rotated ones
 [C0F] RAW-RDP      NOT_FOUND  RDP client cache and saved connections
-[C0F] RAW-BROWSER  OK         browser data: Chrome, Edge, Brave, Vivaldi, Opera, Firefox, Internet Explorer WebCache
+[C0F] RAW-BROWSER  OK         browser data: Chrome, Edge (also Beta, Dev and Canary), Brave, Vivaldi, Opera, Chromium, Yandex, Arc, 360, QQ, UC, CocCoc, Wave, Supermium, Prisma Access, Puffin, Firefox, old Edge, Internet Explorer: history, open tabs, downloads, cookies, saved logins, extensions storage
 [C0F] RAW-CRED     OK         DPAPI master keys, Credential Manager and Vault files
 [C0F] RAW-DEFENDER OK         Microsoft Defender: support logs, detection history, quarantine (stored encrypted by Defender)
 [C0F] RAW-AV       NOT_FOUND  logs, reports and quarantine of third-party antivirus and EDR products
 [C0F] RAW-REMOTE   NOT_FOUND  remote access tools: AnyDesk, TeamViewer, ScreenConnect, RustDesk, Splashtop, LogMeIn, MeshAgent, UltraViewer, Supremo, Radmin, VNC, Atera, Kaseya and others
-[C0F] RAW-TRANSFER NOT_FOUND  file transfer tools: rclone, WinSCP, FileZilla (settings can hold stored logins)
-[C0F] RAW-PSTRANS  NOT_FOUND  PowerShell transcripts (Documents of every user and the folder set by policy)
+[C0F] RAW-TRANSFER NOT_FOUND  file transfer tools: rclone, WinSCP, FileZilla, Robo-FTP (settings can hold stored logins); WinSCP.ini and rclone.conf are looked for on every fixed drive
+[C0F] RAW-PSTRANS  NOT_FOUND  PowerShell transcripts (every fixed drive, Documents of every user and the folder set by policy)
 [C0F] RAW-RECYCLE  NOT_FOUND  Recycle Bin records ($I files, INFO2) of every fixed drive; the deleted content itself is not copied
 [C0F] RAW-BITS     OK         BITS transfer database (background downloads)
 [C0F] RAW-WER      OK         Windows Error Reporting and program crash dumps
 [C0F] RAW-CHAT     NOT_FOUND  chat programs: Teams, Slack, Discord, Telegram, WhatsApp, Signal, Skype, Viber, Zoom, Session, mIRC, HexChat (databases, logs and settings; session data can give access to the account)
-[C0F] RAW-CLOUD    OK         cloud storage programs: OneDrive, Dropbox, Google Drive, Box, MEGA, pCloud, SugarSync, Syncthing, Nextcloud, FreeFileSync (records and logs; the stored user files are not copied)
+[C0F] RAW-CLOUD    OK         cloud storage programs: OneDrive, Dropbox, Google Drive, Box, MEGA, pCloud, SugarSync, Syncthing, Nextcloud, IDrive, FreeFileSync: every record, database, setting and log; not the programs and not the cached copies of the user files
 [C0F] RAW-SCAN     NOT_FOUND  network scanners: Advanced IP Scanner, SoftPerfect Network Scanner, Angry IP Scanner, Nmap/Zenmap, Advanced Port Scanner (settings, results, recent targets)
 [C0F] RAW-ETL      OK         Windows trace logs: WDI (boot and shutdown performance), LogFiles\WMI, SleepStudy, power efficiency, Delivery Optimization
 [C0F] RAW-APPS     NOT_FOUND  other programs that keep user activity: Steam, VLC, Aspera Connect, Synology Drive
-[C0F] RAW-TEMP     OK         files in the Temp folders (up to 500 MB per file); switch off with temp_files=N
+[C0F] RAW-TEMP     OK         files in the Temp folders, programs and scripts first, then the newest (up to 500 MB per file and temp_total_mb in total, 2048 MB when not set; the rest is listed); switch off with temp_files=N
 [C0F] RAW-IIS      NOT_FOUND  IIS: configuration, configuration history, site logs, HTTP.sys error logs
 [C0F] RAW-SQL      NOT_FOUND  Microsoft SQL Server error logs
 [C0F] RAW-WEBAPP   NOT_FOUND  web applications: WordPress/PHP/IIS config files and Apache, nginx, XAMPP logs
 [C0F] RAW-DBLOG    OK         database logs and configuration: MySQL, MariaDB, PostgreSQL, MongoDB, Oracle (any drive and folder)
-[C0F] RAW-DOCKER   NOT_FOUND  Docker: daemon settings, container configuration and logs, Docker Desktop settings, client config
+[C0F] RAW-DOCKER   NOT_FOUND  Docker and Podman: engine settings, container configuration and logs, Docker Desktop and Podman Desktop settings, client config
 [C0F] RAW-TIME     NOT_FOUND  time synchronisation: Windows Time service logs and the configuration and logs of third-party NTP/PTP products
 [C0F] RAW-DOCKERFILES NOT_FOUND  Dockerfiles, compose files and Docker Desktop files found in the user profiles
 [C0F] RAW-K8S      NOT_FOUND  Kubernetes: kubeconfig files and Windows node (kubelet, kube-proxy) configuration and logs
@@ -422,21 +422,21 @@ The lines that stay on the screen:
 | Running programs | every process with command line, user and hash; loaded libraries, open handles, named pipes, kernel modules; signs of injected code | `LIVE-PROC`, `LIVE-MOD`, `LIVE-HND`, `LIVE-KRN`, `LIVE-INJ` |
 | Network | connections with their program (IPv4 and IPv6), adapters, ARP, routes, DNS cache, shares, SMB sessions and open files, Wi-Fi profiles, `hosts` file | `LIVE-NET`, `LIVE-NET2`, `LIVE-SMB`, `RAW-WLAN`, `RAW-ETC` |
 | Accounts and logins | local accounts, groups, members; registry hives with the password hashes; Windows credential files | `LIVE-ACC`, `RAW-HIVES`, `RAW-USERHIVES`, `RAW-CRED` |
-| What starts by itself | services, scheduled tasks, WMI subscriptions, autostart registry values, Startup folders, Group Policy files, BITS transfers | `LIVE-SVC`, `LIVE-TASK`, `LIVE-WMI`, `LIVE-REG`, `RAW-TASKS`, `RAW-WMI`, `RAW-STARTUP`, `RAW-GPO`, `RAW-BITS` |
+| What starts by itself | services, scheduled tasks, WMI subscriptions, autostart registry values, Startup folders, Group Policy files and history, BITS transfers | `LIVE-SVC`, `LIVE-TASK`, `LIVE-WMI`, `LIVE-REG`, `RAW-TASKS`, `RAW-WMI`, `RAW-STARTUP`, `RAW-GPO`, `RAW-BITS` |
 | Event logs | all Windows event logs, the last hour exported live, the audit policy; every event as a table | `RAW-EVTX`, `LIVE-EVT`, `LIVE-AUDIT`, `PARSE-EVTX` |
 | Which programs were run | Prefetch, Amcache, ShimCache, BAM, UserAssist, SRUM, Timeline, installed programs, error reports | `RAW-PREFETCH`, `RAW-EXEC`, `RAW-SRUM`, `RAW-WER`, `LIVE-PROG`, `PARSE-PF`, `PARSE-REG`, `PARSE-PROGS` |
 | Files on the disk | the list of all files on the system drive (`$MFT`), the change journal, Recycle Bin records, recent files, thumbnails, search database | `RAW-MFT`, `RAW-USN`, `RAW-NTFSMETA`, `RAW-RECYCLE`, `PARSE-RECYCLE`, `RAW-LNK`, `RAW-THUMB`, `RAW-SEARCH` |
-| User files | Desktop, Downloads, Documents, Temp and Public: name, hash, signature, download address. Files in the Temp folders are also copied (up to 500 MB each) | `PARSE-UFILES`, `RAW-TEMP` |
+| User files | Desktop, Downloads, Documents, Temp and Public: name, owner, hash, signature, download address, also when the folder was moved or is in OneDrive. Files in the Temp folders are also copied (up to 500 MB each, 2 GB together) | `PARSE-UFILES`, `RAW-TEMP` |
 | Browsers | history, downloads, cookies and saved logins of Chrome, Edge, Brave, Vivaldi, Opera and Firefox. **Passwords and cookies are readable in the report** when they can be decrypted; the others are marked "NOT decrypted" | `RAW-BROWSER`, `PARSE-BKEYS` |
 | Chat, cloud and remote access | data and logs of chat programs, cloud storage programs, remote access tools, file transfer tools and network scanners | `RAW-CHAT`, `RAW-CLOUD`, `RAW-REMOTE`, `RAW-TRANSFER`, `RAW-SCAN`, `RAW-RDP`, `RAW-APPS` |
 | PowerShell | command history, profiles, transcripts | `RAW-PSHIST`, `RAW-PSTRANS` |
 | Drives and USB | drives attached now, and drives connected in the past with first and last time | `LIVE-DRV`, `PARSE-DRV`, `RAW-USB` |
 | Protection | Microsoft Defender status, detections and quarantine; logs of other antivirus and EDR products; BitLocker status; installed updates; restore points and shadow copies | `LIVE-DEF`, `RAW-DEFENDER`, `RAW-AV`, `LIVE-BDE`, `LIVE-FIX`, `LIVE-RP` |
-| Servers | IIS, web applications, DHCP, DNS, database logs and settings, Docker, Kubernetes. Database files and container data only when you answer `Y` | `RAW-IIS`, `RAW-WEBAPP`, `RAW-SRVLOGS`, `RAW-SQL`, `RAW-DBLOG`, `RAW-DBFOR`, `LIVE-DB`, `RAW-DOCKER`, `RAW-DOCKERFILES`, `RAW-CTRVOL`, `LIVE-CTR`, `RAW-K8S` |
+| Servers | IIS, web applications, DHCP, DNS, database logs and settings, Docker, Podman, Kubernetes. Database files and container data only when you answer `Y` | `RAW-IIS`, `RAW-WEBAPP`, `RAW-SRVLOGS`, `RAW-SQL`, `RAW-DBLOG`, `RAW-DBFOR`, `LIVE-DB`, `RAW-DOCKER`, `RAW-DOCKERFILES`, `RAW-CTRVOL`, `LIVE-CTR`, `RAW-K8S` |
 | System and time | Windows version, environment, boot files and setup logs, trace logs, clock and time zone evidence | `LIVE-SYS`, `LIVE-ENV`, `RAW-BOOT`, `RAW-ETL`, `LIVE-TIME`, `RAW-TIME`, `RAW-REGBACK` |
 | Checks made by C0F | digital signatures, program file details, signs that traces were hidden, the HTML report | `PARSE-SIGN`, `PARSE-PE`, `PARSE-ANTIFOR`, `REPORT-HTML` |
 
-**Not copied:** the content of files in Desktop, Downloads and Documents (they are listed and hashed), files that exist only in the cloud, the content of deleted files in the Recycle Bin, and BitLocker recovery keys.
+**Not copied:** the content of files in Desktop, Downloads and Documents (they are listed and hashed), container images, files that exist only in the cloud, the content of deleted files in the Recycle Bin, and BitLocker recovery keys.
 C0F runs no query that reads database tables, but if you answer `Y` to question 7 it copies database files, and those hold the table data.
 
 Good to know from this run:
@@ -447,7 +447,7 @@ Every item with its output file is in [REFERENCE.md](REFERENCE.md).
 
 ## Unattended run (no questions at all)
 
-Copy `c0f.conf.template` to `c0f.conf` (same folder as `c0f.exe`), write the answers (`memdump=Y`, `incident_id=...`, `incident_name=...`, `collector=...`, `output_folder=E:\case`, `containers_images=N`, `db_forensic=N`), then:
+Copy `c0f.conf.template` to `c0f.conf` (same folder as `c0f.exe`), write the answers (`memdump=Y`, `incident_id=...`, `incident_name=...`, `collector=...`, `output_folder=E:\case`, `containers_data=N`, `db_forensic=N`), then:
 
     .\c0f.exe --unattended
     .\c0f.exe --unattended E:\answers.conf
@@ -456,6 +456,22 @@ Copy `c0f.conf.template` to `c0f.conf` (same folder as `c0f.exe`), write the ans
 
 A key that is missing takes its default. `dry_run=Y` in the file shows the warning screen and the space estimate and collects nothing - a good first test.
 Never put a database password in the file.
+
+## Collect from a disk image or a disk of another computer (`--image`)
+
+C0F can also read a Windows that is not running: a disk image, or the disk of a switched-off computer.
+
+1. On your analysis computer (Windows), mount the image **read-only** with a program that gives the Windows partition a drive letter and shows it as a real disk. A disk of another computer: connect it through a write blocker. Unlock a BitLocker partition first.
+2. Start C0F as administrator from another drive, with that letter:
+
+       .\c0f.exe --image E:
+
+* Collected: files, `$MFT`, USN journal, registry, event logs, Prefetch, browsers, and everything that is parsed from them. Live data (`LIVE-*`, memory) is listed as `SKIPPED`: it would be the data of your computer.
+* `live\image-facts.csv` has the computer name, Windows version, time zone, last shutdown, addresses and user profiles of the examined system, read from its registry.
+* The archive name, the output folder and the archive password use the computer name found in the image. Without one it is `image-E`.
+* The output folder must be on another drive. Works together with `--unattended`.
+* Browser keys cannot be opened: Windows gives them only to the signed-in user on the running computer. Saved passwords and cookies of Chrome-family browsers stay `NOT decrypted`.
+* Some image programs show only the files and no readable disk. C0F then copies the files normally; `$MFT` and the USN journal report `FAILED`.
 
 ## If something goes wrong
 

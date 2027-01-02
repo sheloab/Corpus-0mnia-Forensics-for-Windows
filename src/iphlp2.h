@@ -40,4 +40,6 @@ typedef struct {                                                   /* MIB_IPFORW
 
 typedef struct { DWORD NumEntries; iphlp_fwd_row2 Table[1]; } iphlp_fwd_table2;     /* MIB_IPFORWARD_TABLE2 */
 
+#define WTSI_TIMES 176   /* WTSINFOW: offset of ConnectTime, DisconnectTime, LastInputTime, LogonTime, CurrentTime */
+
 #endif

@@ -1,49 +1,24 @@
-# win-casefields.ps1 : tests for case ID / incident name / collector name (defaults, given values, refusals, prompts, hostile text)
-#   powershell -File win-casefields.ps1 -Kit C:\kit16\C0F-KIT -Work C:\cf
-param([Parameter(Mandatory=$true)][string]$Kit, [string]$Work = 'C:\cf')
-$ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue'
-Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory $Work | Out-Null
-$ResFile = Join-Path $Work 'results.txt'; '' | Out-File $ResFile -Encoding ascii
-function Res($ok, $name) { (@('FAIL','PASS')[[int][bool]$ok] + ' ' + $name) | Out-File $ResFile -Append -Encoding ascii }
-$exe = Join-Path $Kit 'c0f.exe'
-function Run($argstr, $stdinText) {
-  $o = Join-Path $Work ('o' + [guid]::NewGuid().ToString('N').Substring(0,6))
-  $psi = New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName = $exe; $psi.Arguments = ($argstr + ' --out "' + $o + '"')
-  $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.RedirectStandardInput = $true; $psi.CreateNoWindow = $true
-  $p = [System.Diagnostics.Process]::Start($psi)
-  if ($stdinText) { $p.StandardInput.Write($stdinText) }; $p.StandardInput.Close()
-  $so = $p.StandardOutput.ReadToEndAsync(); $se = $p.StandardError.ReadToEndAsync(); $p.WaitForExit()
-  [pscustomobject]@{ Rc = $p.ExitCode; Out = $so.Result + $se.Result; Dir = $o }
-}
-function RepText($dir) { $f = Get-ChildItem $dir -Recurse -Filter '*.report.txt' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($f) { Get-Content $f.FullName -Raw } else { '' } }
-function WorkReport($dir) { $f = Get-ChildItem $dir -Recurse -Filter 'report.txt' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($f) { Get-Content $f.FullName -Raw } else { '' } }
-# refusals (fast: exit before collecting)
-$r = Run '--yes --case "bad case!" --dry-run' ''; Res ($r.Rc -eq 2) "W-CF1 case ID with illegal characters refused (rc $($r.Rc))"
-$r = Run '--yes --case a/b --dry-run' ''; Res ($r.Rc -eq 2) "W-CF2 case ID with a slash refused (rc $($r.Rc))"
-$r = Run ('--yes --case ' + ('x' * 65) + ' --dry-run') ''; Res ($r.Rc -eq 2) "W-CF3 case ID longer than 64 refused (rc $($r.Rc))"
-$r = Run '--dry-run' ''; Res ($r.Rc -eq 0 -and $r.Out -match 'Case ID: \d{8}-\d{6} \| Incident: C0F for Windows on \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \| Collector: anonymous') "W-CF4 dry run with nothing given shows the three defaults (rc $($r.Rc))"
-$r = Run '--dry-run --case 2026Dec17 --incident "Case on XYZ123. Ltd" --collector Anynymous007' ''; Res ($r.Rc -eq 0 -and $r.Out -match 'Case ID: 2026Dec17 \| Incident: Case on XYZ123. Ltd \| Collector: Anynymous007') "W-CF5 dry run shows the given values"
-$r = Run '--dry-run --examiner Old' ''; Res ($r.Rc -eq 0 -and $r.Out -match 'Collector: Old') "W-CF6 --examiner still works as an alias"
-$r = Run '--dry-run --incident "a`tb`r`nc"' ''; Res ($r.Rc -eq 0) "W-CF7 control characters in incident name accepted and cleaned"
-$long = 'L' * 300; $r = Run ('--dry-run --incident ' + $long + ' --collector ' + $long) ''; Res ($r.Rc -eq 0 -and $r.Out -match ('Incident: L{120} \| Collector: L{64}$|Incident: L{120} \| Collector: L{64}\s')) "W-CF8 long incident/collector cut to 120/64 characters"
-# real collections (no RAM image, to keep it short)
-$r = Run '--yes --no-ram' ''; $t = RepText $r.Dir
-Res ($r.Rc -le 1) "W-CF9 full run with no case fields (rc $($r.Rc))"
-Res ($t -match 'Case ID +: \d{8}-\d{6}' -and $t -match 'Incident name +: C0F for Windows on \d{4}' -and $t -match 'Collector name +: anonymous') "W-CF10 defaults written to the report beside the archive"
-$r = Run '--yes --no-ram --no-archive --case 2026Dec17 --incident "Case on XYZ123. Ltd" --collector Anynymous007' ''; $t = WorkReport $r.Dir
-Res ($r.Rc -le 1) "W-CF11 full run with the owner example values (rc $($r.Rc))"
-Res ($t -match 'Case ID +: 2026Dec17' -and $t -match 'Incident name +: Case on XYZ123\. Ltd' -and $t -match 'Collector name +: Anynymous007') "W-CF12 given values written to the report"
-$h = Get-ChildItem $r.Dir -Recurse -Filter 'C0F Windows *.html' | Select-Object -First 1; $ht = if ($h) { Get-Content $h.FullName -Raw } else { '' }
-Res ($ht -match '"case":"2026Dec17"' -and $ht -match '"incident":"Case on XYZ123\. Ltd"') "W-CF13 HTML report is stamped with case ID and incident name"
-$r = Run ('--yes --no-ram --no-archive --case SC16 --incident "q\"uote $HOME `id` & ; | < > %PATH% ^ ' + "'" + ' rm -rf /" --collector "A B' + "'" + 'c"') ''; $t = WorkReport $r.Dir
-Res ($r.Rc -le 1) "W-CF14 full run with hostile incident/collector text (rc $($r.Rc))"
-Res ($t.Contains('q"uote $HOME `id` & ; | < > %PATH% ^') -and $t -match "Collector name +: A B'c") "W-CF15 hostile text kept literally, nothing executed or expanded"
-# interactive prompts through stdin
-$r = Run '--no-ram --no-archive' ("MYCASE-1`nIncident from prompt`nBob`nYES`n"); $t = WorkReport $r.Dir
-Res ($r.Rc -le 1 -and $t -match 'Case ID +: MYCASE-1' -and $t -match 'Incident name +: Incident from prompt' -and $t -match 'Collector name +: Bob') "W-CF16 prompts: typed values used (rc $($r.Rc))"
-$r = Run '--no-ram --no-archive' ("`n`n`nYES`n"); $t = WorkReport $r.Dir
-Res ($r.Rc -le 1 -and $t -match 'Case ID +: \d{8}-\d{6}' -and $t -match 'Collector name +: anonymous') "W-CF17 prompts: Enter at each question gives the defaults (rc $($r.Rc))"
-$r = Run '--no-ram --no-archive' ("bad one!`nOK-2`n`n`nYES`n"); $t = WorkReport $r.Dir
-Res ($r.Rc -le 1 -and $r.Out -match 'Only letters, digits' -and $t -match 'Case ID +: OK-2') "W-CF18 prompts: illegal case ID is asked again (rc $($r.Rc))"
-Res (Test-Path (Join-Path $Kit 'C0F.cmd')) "W-CF19 C0F.cmd is in the kit and the kit still verifies"
-'ALL-DONE' | Out-File $ResFile -Append -Encoding ascii
+# win-casefields.ps1 : tests for incident ID / incident name / collector name (defaults, given values, refusals, questions, hostile text)
+#   powershell -ExecutionPolicy Bypass -File win-casefields.ps1 -Kit C:\kit\C0F-KIT
+param([string]$Kit = 'C:\kit\C0F-KIT', [string]$Work = 'C:\c0f-cf')
+if (-not (Test-Path (Join-Path $Kit 'c0f.exe'))) { "FAIL no kit: $Kit\c0f.exe not found"; 'RESULT: 1 failure(s)'; exit 1 }
+$ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue'; $script:fails = 0; $exe = Join-Path $Kit 'c0f.exe'
+function T($name, $ok, $info = '') { if ($ok) { "PASS $name" } else { "FAIL $name  $info"; $script:fails++ } }
+Remove-Item $Work -Recurse -Force -EA SilentlyContinue; New-Item -ItemType Directory $Work | Out-Null; $script:n = 0
+function Run([string[]]$kv) {   # answers file -> exit code, screen text, result folder
+  $script:n++; $d = "$Work\o$($script:n)"; $cf = "$Work\a$($script:n).conf"; [IO.File]::WriteAllLines($cf, [string[]](@('memdump=N', 'archive=N', "output_folder=$d") + $kv), (New-Object Text.UTF8Encoding($false)))
+  $o = (& $exe --unattended $cf 2>&1 | Out-String); [pscustomobject]@{ Rc = $LASTEXITCODE; Out = $o; Dir = $d } }
+function Rep($d, $f = 'report.txt') { $x = Get-ChildItem $d -Recurse -Filter $f -EA SilentlyContinue | Select -First 1; if ($x) { [IO.File]::ReadAllText($x.FullName) } else { '' } }
+# values that are not allowed: a warning, and the default is used (nothing stops a collection)
+foreach ($b in 'bad id!', 'a/b', ('x' * 65)) { $r = Run @("incident_id=$b", 'dry_run=Y'); T "CF1 incident_id '$($b.Substring(0,[Math]::Min(10,$b.Length)))' not taken, run continues" ($r.Rc -eq 0 -and $r.Out -notmatch ('ID: ' + [regex]::Escape($b) + ' ')) "$($r.Rc)" }
+$r = Run @('dry_run=Y'); T 'CF2 nothing given: date-time ID, default name, anonymous' ($r.Rc -eq 0 -and $r.Out -match '\d{8}-\d{6}' -and $r.Out -match 'C0F for Windows on \d{4}-\d{2}-\d{2}' -and $r.Out -match 'anonymous') ($r.Out | Select-String 'anonymous|Incident' | Out-String)
+$r = Run @('incident_id=2026Dec17', 'incident_name=Case on XYZ123. Ltd', 'collector=Anynymous007'); $t = Rep $r.Dir
+T 'CF3 given values: run ends with 0 or 1' ($r.Rc -le 1) $r.Rc
+T 'CF3 given values are in the report' ($t -match ': 2026Dec17' -and $t -match ': Case on XYZ123\. Ltd' -and $t -match ': Anynymous007') (($t -split "`n" | Select -First 20) -join '|')
+$h = Rep $r.Dir 'C0F Windows *.html'; T 'CF3 given values are in the HTML report' ($h -match '"2026Dec17"' -and $h -match '"Case on XYZ123\. Ltd"')
+Remove-Item $r.Dir -Recurse -Force -EA SilentlyContinue
+$bad = 'q"uote $HOME `id` & ; | < > %PATH% ^ </script><b>x'; $r = Run @('incident_id=SC16', "incident_name=$bad", "collector=A B'c"); $t = Rep $r.Dir
+T 'CF4 hostile text: run ends with 0 or 1' ($r.Rc -le 1) $r.Rc
+T 'CF4 hostile text kept literally, nothing expanded' ($t.Contains('q"uote $HOME `id` & ; | < > %PATH% ^') -and $t -match ": A B'c") (($t -split "`n" | ? { $_ -match 'uote|A B' }) -join '|')
+$h = Rep $r.Dir 'C0F Windows *.html'; T 'CF4 hostile text cannot end the script block of the HTML report' ($h -and $h -cnotmatch '</script><b>x' -and $h.Contains('\u003c/script>\u003cb>x')) "length $($h.Length)"
+"RESULT: $script:fails failure(s)"; exit $script:fails

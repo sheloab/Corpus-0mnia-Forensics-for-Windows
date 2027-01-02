@@ -48,6 +48,7 @@ static int cmdline_get(DWORD pid, HANDLE hq, char *u8, int cap) {
   int ok = cmdline_peb(h, w, 33000); CloseHandle(h); if (ok) { w2u(w, u8, cap); one_line(u8); } return ok; }
 
 static void sid_name(PSID sid, char *o, size_t n) {                  /* DOMAIN\name, or the SID itself; every SID is looked up once */
+  if (IMG && img_user(sid, o, n)) return;
   static struct { BYTE sid[SECURITY_MAX_SID_SIZE]; char name[300]; } c[128]; static int nc; o[0] = 0;
   for (int i = 0; i < nc; i++) if (EqualSid(sid, (PSID)c[i].sid)) { snprintf(o, n, "%s", c[i].name); return; }
   char nm[300] = ""; wchar_t un[128], dn[128]; DWORD ul = 128, dl = 128; SID_NAME_USE use;
@@ -171,14 +172,14 @@ static int vis_run(DWORD (*fn)(void), int limit_sec) {                /* 0 = com
 static int view_real(PVOID *old) { return FS_OFF && FS_ON && FS_OFF(old); }
 static HANDLE open_ro(const char *path) { wchar_t w[PM]; u2wp(path, w, PM); PVOID old = NULL; int sw = view_real(&old); HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL); if (sw) FS_ON(old); return h; }
 /* hashes and signature of one file */
-typedef struct { char sha[65], md5[33], st[80], sg[300]; const char *kind; int pe, ok; } fpr;
+typedef struct { char sha[65], md5[33], sha1[41], st[80], sg[300]; const char *kind; int pe, ok; } fpr;
 static void file_print(const char *path, int all, fpr *r) {
   static BYTE buf[1 << 18]; memset(r, 0, sizeof *r); r->kind = "";
   HANDLE h = open_ro(path);
   if (h == INVALID_HANDLE_VALUE) return;
-  dualhash d; dual_init(&d); DWORD got; int first = 1; BOOL rd;
-  while ((rd = ReadFile(h, buf, sizeof buf, &got, NULL)) != 0 && got && !VABORT) { if (first) { r->pe = got > 1 && buf[0] == 'M' && buf[1] == 'Z'; first = 0; } dual_update(&d, buf, got); }
-  if (rd && !VABORT) { dual_final(&d, r->sha, r->md5); r->ok = 1; if (r->pe || all) sig_check(h, path, r->st, sizeof r->st, r->sg, sizeof r->sg, &r->kind); }
+  dualhash d; dual_init(&d); sha1_ctx s1; sha1_init(&s1); DWORD got; int first = 1; BOOL rd;
+  while ((rd = ReadFile(h, buf, sizeof buf, &got, NULL)) != 0 && got && !VABORT) { if (first) { r->pe = got > 1 && buf[0] == 'M' && buf[1] == 'Z'; first = 0; } dual_update(&d, buf, got); sha1_update(&s1, buf, got); }
+  if (rd && !VABORT) { dual_final(&d, r->sha, r->md5); sha1_final(&s1, r->sha1); r->ok = 1; if (r->pe || all) sig_check(h, path, r->st, sizeof r->st, r->sg, sizeof r->sg, &r->kind); }
   CloseHandle(h); }
 
 #include "pe.inc"
@@ -211,7 +212,7 @@ static void sp_csv(const char *name, const char *col, int use) {
 static FILE *VF; static int NUNS, NINV;
 static DWORD sign_work(void) {
   for (int i = 0; i < NSP && !VABORT; i++) { static fpr r; file_print(SP[i].p, 1, &r); if (VABORT) break; csvq(VF, SP[i].p); int u = SP[i].use;
-    fprintf(VF, ",%s%s%s%s%s,", u & 1 ? "process" : "", (u & 1) && (u & 2) ? " + " : "", u & 2 ? "service or driver" : "", (u & 3) && (u & 4) ? " + " : "", u & 4 ? "loaded library" : ""); csvq(VF, r.ok ? r.st : "file not readable"); fputc(',', VF); csvq(VF, r.sg); fprintf(VF, ",%s,%s,%s\n", r.kind, r.sha, r.md5);
+    fprintf(VF, ",%s%s%s%s%s,", u & 1 ? "process" : "", (u & 1) && (u & 2) ? " + " : "", u & 2 ? "service or driver" : "", (u & 3) && (u & 4) ? " + " : "", u & 4 ? "loaded library" : ""); csvq(VF, r.ok ? r.st : "file not readable"); fputc(',', VF); csvq(VF, r.sg); fprintf(VF, ",%s,%s,%s,%s\n", r.kind, r.sha, r.md5, r.sha1);
     if (r.ok && r.pe) pe_row(SP[i].p, r.sha, strcmp(r.st, "valid") || strncmp(r.sg, "Microsoft", 9)); VN++; if (!r.ok) VBAD++; else if (!strcmp(r.st, "not signed")) NUNS++; else if (!strncmp(r.st, "INVALID", 7)) NINV++; }
   return 0; }
 static void live_signatures(void) {
@@ -220,7 +221,7 @@ static void live_signatures(void) {
   sp_csv("processes.csv", "image_path", 1); sp_csv("services.csv", "binary_path", 2); sp_csv("kernel-modules.csv", "path", 2); sp_csv("modules.csv", "path", 4);
   if (!NSP) { item("PARSE-SIGN", what, "EMPTY", "no program path in the live data"); return; }
   VF = fopen_u(p, L"wb"); if (!VF) { item("PARSE-SIGN", what, "FAILED", "cannot write"); return; }
-  fprintf(VF, "path,used_as,signature,signer,signature_kind,sha256,md5\n"); pe_open(); int r = vis_run(sign_work, 2700); if (r != 2) { fclose(VF); VF = NULL; if (PEF) fclose(PEF); PEF = NULL; }
+  fprintf(VF, "path,used_as,signature,signer,signature_kind,sha256,md5,sha1\n"); pe_open(); int r = vis_run(sign_work, 2700); if (r != 2) { fclose(VF); VF = NULL; if (PEF) fclose(PEF); PEF = NULL; }
   if (r != 2 && !SG.ok) { item("PARSE-SIGN", what, "PARTIAL", "signatures.csv has the hashes; the signature functions of Windows are not available"); return; }
   snprintf(d, sizeof d, "signatures.csv, %d of %d files; %d not signed, %d changed after signing, %d not readable; checked offline (no revocation check)%s", VN, NSP, NUNS, NINV, VBAD, r ? "; stopped early" : "");
   item("PARSE-SIGN", what, r == 2 ? "TIMEOUT" : r ? "PARTIAL" : "OK", d); }
@@ -236,32 +237,60 @@ static void motw(const char *path, char *zone, size_t zn, char *host, size_t hn,
   CloseHandle(h); b[got] = 0;
   for (char *l = strtok(b, "\r\n"); l; l = strtok(NULL, "\r\n")) { if (!strncmp(l, "ZoneId=", 7)) snprintf(zone, zn, "%s", l + 7); else if (!strncmp(l, "HostUrl=", 8)) snprintf(host, hn, "%s", l + 8); else if (!strncmp(l, "ReferrerUrl=", 12)) snprintf(ref, rn, "%s", l + 12); } }
 static const char *zone_word(const char *z) { switch (z[0]) { case '0': return "0 this computer"; case '1': return "1 local network"; case '2': return "2 trusted site"; case '3': return "3 internet"; case '4': return "4 restricted site"; default: return z; } }
+/* folders that were read: a moved folder can be inside another one */
+static char UFR[600][PM]; static int NUFR, NUFNET, NUFMOV;
+static int uf_seen(const char *p, int inside) { for (int i = 0; i < NUFR; i++) { size_t n = strlen(UFR[i]); if (!_strnicmp(p, UFR[i], n) && (!p[n] || (inside && (p[n] == '\\' || UFR[i][n - 1] == '\\')))) return 1; } return 0; }
+static void file_owner(const char *path, char *o, size_t n) {
+  static DWORD buf[4096]; DWORD need = 0; PSID s = NULL; BOOL def; wchar_t w[PM]; o[0] = 0; u2wp(path, w, PM);
+  if (GetFileSecurityW(w, OWNER_SECURITY_INFORMATION, (PSECURITY_DESCRIPTOR)buf, sizeof buf, &need) && GetSecurityDescriptorOwner((PSECURITY_DESCRIPTOR)buf, &s, &def) && s) sid_name(s, o, n); }
 static void uf_scan(const char *dir, int depth) {
   wchar_t *w = (wchar_t *)malloc(2 * PM * sizeof *w); char *sub = (char *)malloc(PM); WIN32_FIND_DATAW fd; if (!w || !sub || depth > 64) { free(w); free(sub); return; }
   u2wp(dir, w, PM); size_t L = wcslen(w); if (L + 3 > PM) { free(w); free(sub); return; } wcscpy(w + L, L"\\*"); PVOID old = NULL; int sw = view_real(&old); HANDLE h = FindFirstFileW(w, &fd); if (sw) FS_ON(old); free(w); if (h == INVALID_HANDLE_VALUE) { free(sub); return; }
   do { if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
     char nm[800]; w2u(fd.cFileName, nm, sizeof nm); if (snprintf(sub, PM, "%s\\%s", dir, nm) >= PM) { VBAD++; continue; }
-    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && !own_path(sub)) uf_scan(sub, depth + 1); continue; }
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (!link_dir(&fd) && !own_path(sub) && !uf_seen(sub, 0)) uf_scan(sub, depth + 1); continue; }
     if (VN >= UF_MAX) { VLIMIT = 1; break; }
     static fpr r; static char zn[64], ho[4096], re[4096]; memset(&r, 0, sizeof r); r.kind = ""; zn[0] = ho[0] = re[0] = 0; const char *note = ""; uint64_t sz = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow; char c[40], m[40]; ft_str(&fd.ftCreationTime, c, sizeof c); ft_str(&fd.ftLastWriteTime, m, sizeof m);
     if (fd.dwFileAttributes & (0x1000 | 0x40000 | 0x400000)) { note = "only in the cloud: not opened, so nothing is downloaded"; NCLOUD++; }   /* offline, recall on open, recall on data access */
     else { motw(sub, zn, sizeof zn, ho, sizeof ho, re, sizeof re); if (zn[0]) NMOTW++;
       if (sz > UF_HASHMAX) { note = "larger than 1 GB: not hashed"; NBIG++; } else { file_print(sub, 0, &r); if (VABORT) break; if (!r.ok) { note = "not readable (in use or access denied)"; VBAD++; } } }
-    csvq(VF, sub); fprintf(VF, ",%llu,%s,%s,%s,%s,%s,", (unsigned long long)sz, c, m, r.sha, r.md5, r.ok ? (r.pe ? "yes" : "no") : ""); csvq(VF, r.st); fputc(',', VF); csvq(VF, r.sg); fputc(',', VF); csvq(VF, zone_word(zn)); fputc(',', VF); one_line(ho); csvq(VF, ho); fputc(',', VF); one_line(re); csvq(VF, re); fprintf(VF, ",%s\n", note); VN++; if (r.ok && r.pe) pe_row(sub, r.sha, strcmp(r.st, "valid") || strncmp(r.sg, "Microsoft", 9));
+    csvq(VF, sub); fprintf(VF, ",%llu,%s,%s,%s,%s,%s,", (unsigned long long)sz, c, m, r.sha, r.md5, r.ok ? (r.pe ? "yes" : "no") : ""); csvq(VF, r.st); fputc(',', VF); csvq(VF, r.sg); fputc(',', VF); csvq(VF, zone_word(zn)); fputc(',', VF); one_line(ho); csvq(VF, ho); fputc(',', VF); one_line(re); csvq(VF, re); char ow[400]; file_owner(sub, ow, sizeof ow); fprintf(VF, ",%s,%s,", note, r.sha1); csvq(VF, ow); fputc('\n', VF); VN++; if (r.ok && r.pe) pe_row(sub, r.sha, strcmp(r.st, "valid") || strncmp(r.sg, "Microsoft", 9));
   } while (!VABORT && FindNextFileW(h, &fd));
   FindClose(h); free(sub); }
-static void uf_root(const char *p) { wchar_t w[PM]; u2wp(p, w, PM); PVOID old = NULL; int sw = view_real(&old); DWORD a = GetFileAttributesW(w); if (sw) FS_ON(old); if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return; uf_scan(p, 0); }
+static void uf_root(const char *p) { wchar_t w[PM]; u2wp(p, w, PM); PVOID old = NULL; int sw = view_real(&old); DWORD a = GetFileAttributesW(w); if (sw) FS_ON(old); if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return;
+  if (a & FILE_ATTRIBUTE_REPARSE_POINT) { WIN32_FIND_DATAW fd; sw = view_real(&old); HANDLE h = FindFirstFileW(w, &fd); if (sw) FS_ON(old); if (h == INVALID_HANDLE_VALUE) return; FindClose(h); if (link_dir(&fd)) return; }   /* a cloud folder is read, a link is not */
+  if (uf_seen(p, 1) || own_path(p)) return;
+  if (NUFR < (int)(sizeof UFR / sizeof UFR[0])) snprintf(UFR[NUFR++], PM, "%s", p);
+  uf_scan(p, 0); }
+/* Desktop, Documents and Downloads that the user or a policy moved to another folder: written in the registry of the user (the copied NTUSER.DAT) */
+static void uf_moved(const char *prof) {
+  static const char *const nm[] = { "Desktop", "Personal", "{374DE290-123F-4565-9164-39C4925E467B}", "{F42EE2D3-909F-4907-8871-4C22FC0BF756}", "{7D83EE9B-2244-4E70-B1F5-5393042AF1E4}" }; char p[PM], v[PM], q[PM]; hive h; memset(&h, 0, sizeof h);
+  if (snprintf(p, sizeof p, "%s\\raw\\files\\%c%s\\NTUSER.DAT", WORK, prof[0], prof + 2) >= PM || !hive_load(p, &h)) return;
+  uint32_t k = hfind(&h, r32(h.d + 0x24), "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders");
+  for (size_t i = 0; k != 0xFFFFFFFFu && i < sizeof nm / sizeof nm[0] && !VABORT; i++) { if (!hval(&h, k, nm[i], v, sizeof v, NULL) || !v[0]) continue;
+    if (!_strnicmp(v, "%USERPROFILE%", 13)) { if (snprintf(q, sizeof q, "%s%s", prof, v + 13) >= PM) continue; } else if (!_strnicmp(v, "%SystemDrive%", 13)) { if (snprintf(q, sizeof q, "%s%s", DRV, v + 13) >= PM) continue; } else snprintf(q, sizeof q, "%s", v);
+    size_t l = strlen(q); while (l > 3 && q[l - 1] == '\\') q[--l] = 0;
+    if (q[0] == '\\') { NUFNET++; logf_("USER FILES moved folder on the network, not read: %s", q); continue; }
+    if (!isalpha((unsigned char)q[0]) || q[1] != ':' || q[2] != '\\' || strchr(q, '%')) continue;
+    if (IMG && _strnicmp(q, prof, strlen(prof))) { if (toupper((unsigned char)q[0]) != IMG_ROOT) { logf_("USER FILES moved folder on another drive of the examined computer, not read: %s", q); continue; } q[0] = DRV[0]; }
+    wchar_t rt[8]; _snwprintf(rt, 8, L"%c:\\", q[0]); if (GetDriveTypeW(rt) == DRIVE_REMOTE && !IMG) { NUFNET++; logf_("USER FILES moved folder on a network drive, not read: %s", q); continue; }
+    if (!uf_seen(q, 1)) { int b = VN; uf_root(q); if (VN > b) NUFMOV++; } }
+  free(h.d); }
 static DWORD uf_work(void) {
-  static const char *const sub[] = { "Desktop", "Downloads", "Documents", "AppData\\Local\\Temp", "OneDrive\\Desktop", "OneDrive\\Documents", "My Documents", "Local Settings\\Temp" }; char p[PM];   /* the last two: Windows 2003 / XP */
+  static const char *const sub[] = { "Desktop", "Downloads", "Documents", "AppData\\Local\\Temp", "My Documents", "Local Settings\\Temp" }; char p[PM];   /* the last two: Windows 2003 / XP */
   for (int u = 0; u < NPROF && !VABORT; u++) { const char *bn = strrchr(PROF[u], '\\'); if (bn && !_stricmp(bn + 1, "Public")) { uf_root(PROF[u]); continue; }
-    for (size_t i = 0; i < sizeof sub / sizeof sub[0] && !VABORT; i++) if (snprintf(p, sizeof p, "%s\\%s", PROF[u], sub[i]) < PM) uf_root(p); }
-  snprintf(p, sizeof p, "%s\\Windows\\Temp", DRV); if (!VABORT) uf_root(p);
+    for (size_t i = 0; i < sizeof sub / sizeof sub[0] && !VABORT; i++) if (snprintf(p, sizeof p, "%s\\%s", PROF[u], sub[i]) < PM) uf_root(p);
+    /* OneDrive, and OneDrive of a company ("OneDrive - Name") */
+    WIN32_FIND_DATAW fd; wchar_t w[PM]; if (snprintf(p, sizeof p, "%s\\OneDrive*", PROF[u]) >= PM) continue; u2wp(p, w, PM); HANDLE h = FindFirstFileW(w, &fd);
+    if (h != INVALID_HANDLE_VALUE) { do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || link_dir(&fd)) continue; static const char *const od[] = { "Desktop", "Documents", "Downloads" }; char nm[800]; w2u(fd.cFileName, nm, sizeof nm); for (int i = 0; i < 3 && !VABORT; i++) if (snprintf(p, sizeof p, "%s\\%s\\%s", PROF[u], nm, od[i]) < PM) uf_root(p); } while (!VABORT && FindNextFileW(h, &fd)); FindClose(h); }
+    if (!VABORT) uf_moved(PROF[u]); }
+  static const char *const tmp[] = { "Windows\\Temp", "Windows\\SystemTemp", "Temp" }; for (int i = 0; i < 3 && !VABORT; i++) { snprintf(p, sizeof p, "%s\\%s", DRV, tmp[i]); uf_root(p); }
   return 0; }
 static void user_files(void) {
   const char *what = "user files (Desktop, Downloads, Documents, Temp, Public): hashes, signature, download source"; char p[PM], d[400]; if (no_space("PARSE-UFILES", what, 0)) return;
-  snprintf(p, sizeof p, "%s\\parsed", WORK); dir_make(p); snprintf(p, sizeof p, "%s\\parsed\\user-files.csv", WORK); VF = fopen_u(p, L"wb"); if (!VF) { item("PARSE-UFILES", what, "FAILED", "cannot write"); return; }
-  fprintf(VF, "path,size,created_utc,modified_utc,sha256,md5,is_program,signature,signer,download_zone,download_url,referrer_url,note\n"); pe_open(); int r = vis_run(uf_work, 2700); if (r != 2) { fclose(VF); VF = NULL; if (PEF) fclose(PEF); PEF = NULL; }
-  snprintf(d, sizeof d, "user-files.csv, %d files listed (the files are not copied; the C0F folder itself is left out); %d with a download mark, %d only in the cloud, %d above 1 GB, %d not readable%s", VN, NMOTW, NCLOUD, NBIG, VBAD, r ? "; stopped at the limit (45 minutes or 200000 files) or by the operator" : "");
+  snprintf(p, sizeof p, "%s\\parsed", WORK); dir_make(p); snprintf(p, sizeof p, "%s\\parsed\\user-files.csv", WORK); NUFR = NUFNET = NUFMOV = 0; VF = fopen_u(p, L"wb"); if (!VF) { item("PARSE-UFILES", what, "FAILED", "cannot write"); return; }
+  fprintf(VF, "path,size,created_utc,modified_utc,sha256,md5,is_program,signature,signer,download_zone,download_url,referrer_url,note,sha1,owner\n"); pe_open(); int r = vis_run(uf_work, 2700); if (r != 2) { fclose(VF); VF = NULL; if (PEF) fclose(PEF); PEF = NULL; }
+  snprintf(d, sizeof d, "user-files.csv, %d files listed (the files are not copied; the C0F folder itself is left out); %d with a download mark, %d only in the cloud, %d above 1 GB, %d not readable; %d moved folder(s) read, %d on the network not read%s", VN, NMOTW, NCLOUD, NBIG, VBAD, NUFMOV, NUFNET, r ? "; stopped at the limit (45 minutes or 200000 files) or by the operator" : "");
   item("PARSE-UFILES", what, r == 2 ? "TIMEOUT" : r ? "PARTIAL" : VN ? "OK" : "EMPTY", d);
   snprintf(d, sizeof d, "program-files.csv, %d program files (running programs, services, drivers, loaded libraries, user files); a high entropy (above 7) can mean packed or encrypted content", NPEF); item("PARSE-PE", "program files: sections, entropy, imports, exports, compile time", NPEF ? r ? "PARTIAL" : "OK" : "EMPTY", d); }
 

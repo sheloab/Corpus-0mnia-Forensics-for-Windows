@@ -81,13 +81,30 @@ static void sec_names(char *o, size_t n, int with_ver) {
       size_t k = strlen(o); if (k + 260 > n) return; if (with_ver) snprintf(o + k, n - k, "%s%s version %s", k ? ", " : "", SECP[i].prod, SECP[i].ver); else snprintf(o + k, n - k, "%s%s", k ? ", " : "", SECP[i].prod); } }
 static void sec_detect(void) {
   char l[1400]; NSECP = 0; sec_programs(); sec_drivers(); sec_installed(); sec_log(0); sec_names(l, sizeof l, 1);
-  if (l[0]) say("Security products found: %s", l); else say("No known security product found (this does not prove that there is none)"); }
+  if (l[0]) say("Security products found%s: %s", IMG ? " on this computer (not in the image)" : "", l); else say("No known security product found (this does not prove that there is none)"); }
+/* Does C0F know where this product keeps its own logs, reports or quarantine, and were files found there? The raw copy list (RAW-AV, RAW-DEFENDER) is
+ * made before the live data, so it can be asked. Product name (part of it) -> folder name in the path. */
+static const char *const SEC_DIR[][2] = { { "defender", "\\windows defender\\" }, { "defender", "\\microsoft antimalware\\" }, { "crowdstrike", "\\crowdstrike\\" }, { "falcon", "\\crowdstrike\\" }, { "sentinel", "\\sentinel\\" }, { "symantec", "\\symantec\\" }, { "cortex", "\\cyvera\\" }, { "cortex", "\\paloaltonetworks\\" }, { "globalprotect", "\\globalprotect\\" },
+  { "eset", "\\eset\\" }, { "kaspersky", "\\kaspersky" }, { "sophos", "\\sophos\\" }, { "bitdefender", "\\bitdefender" }, { "elastic", "\\elastic\\" }, { "trend micro", "\\trend micro\\" }, { "trellix", "\\mcafee\\" }, { "mcafee", "\\mcafee\\" }, { "cybereason", "\\crs1\\" }, { "cybereason", "\\apv2\\" }, { "cybereason", "\\crb1\\" }, { "cylance", "\\cylance\\" },
+  { "f-secure", "\\f-secure\\" }, { "withsecure", "\\f-secure\\" }, { "avast", "\\avast software\\" }, { "avg", "\\avg\\" }, { "avira", "\\avira\\" }, { "malwarebytes", "\\malwarebytes\\" }, { "webroot", "\\wrdata\\" }, { "vipre", "\\vipre" }, { "hitmanpro", "\\hitmanpro" }, { "emsisoft", "\\emsisoft\\" }, { "totalav", "\\totalav\\" }, { "superantispyware", "\\superantispyware\\" }, { "roguekiller", "\\roguekiller\\" } };
+#define NSECDIR (sizeof SEC_DIR / sizeof SEC_DIR[0])
+static int SEC_HITS[NSECDIR], SEC_HAVE, SEC_NOLOG; static char SEC_NOL[400];
+static void lowcase(char *s) { for (; *s; s++) *s = (char)tolower((unsigned char)*s); }
+static void sec_lists(void) {
+  static const char *const l[] = { "RAW-AV", "RAW-DEFENDER" }; static char line[4 * PM]; if (SEC_HAVE) return;
+  for (int i = 0; i < 2; i++) { char p[PM]; snprintf(p, sizeof p, "%s\\raw\\lists\\%s.txt", WORK, l[i]); FILE *f = fopen_u(p, L"rb"); if (!f) continue; SEC_HAVE = 1; while (fgets(line, sizeof line, f)) { lowcase(line); for (size_t k = 0; k < NSECDIR; k++) if (strstr(line, SEC_DIR[k][1])) SEC_HITS[k]++; } fclose(f); } }
+/* number of files found; -1 = C0F knows no log folder of this product, -2 = part of Windows or a tool that writes to the event log */
+static int sec_logs(const char *prod) {
+  char lo[160]; int n = 0, known = 0; snprintf(lo, sizeof lo, "%s", prod); lowcase(lo); if (strstr(lo, "(part of windows)") || strstr(lo, "sysmon")) return -2;
+  for (size_t k = 0; k < NSECDIR; k++) if (strstr(lo, SEC_DIR[k][0])) { known = 1; n += SEC_HITS[k]; }
+  return known ? n : -1; }
 static void sec_write(void) {
-  FILE *f = csvopen("security-products.csv", "product,version,state,found_by,file"); if (!f) return;
-  for (int i = 0; i < NSECP; i++) { csvq(f, SECP[i].prod); fputc(',', f); csvq(f, SECP[i].ver); fputc(',', f); csvq(f, SECP[i].state); fprintf(f, ",%s,", SECP[i].src); csvq(f, SECP[i].file); fputc('\n', f); }
+  FILE *f = csvopen("security-products.csv", "product,version,state,found_by,file,own_log_files"); if (!f) return; sec_lists(); SEC_NOLOG = 0; SEC_NOL[0] = 0;
+  for (int i = 0; i < NSECP; i++) { csvq(f, SECP[i].prod); fputc(',', f); csvq(f, SECP[i].ver); fputc(',', f); csvq(f, SECP[i].state); fprintf(f, ",%s,", SECP[i].src); csvq(f, SECP[i].file); int n = sec_logs(SECP[i].prod);
+    if (n > 0) fprintf(f, ",%d files listed for the copy\n", n); else if (n == -2) fputs(",in the event logs\n", f); else { fputs(n ? ",no log folder known to C0F: look in the folders of this product\n" : ",none found in the known folders\n", f); if (!strstr(SEC_NOL, SECP[i].prod)) { size_t k = strlen(SEC_NOL); if (k + 180 < sizeof SEC_NOL) snprintf(SEC_NOL + k, sizeof SEC_NOL - k, "%s%s", k ? ", " : "", SECP[i].prod); SEC_NOLOG++; } } }
   fclose(f); }
 static void live_security(void) {
-  sec_write(); char d[120]; snprintf(d, sizeof d, "security-products.csv, %d entries (programs, filter drivers, installed programs)", NSECP);
+  sec_write(); char d[640]; snprintf(d, sizeof d, "security-products.csv, %d entries (programs, filter drivers, installed programs)", NSECP); if (SEC_NOLOG) { size_t k = strlen(d); snprintf(d + k, sizeof d - k, "; no own log files found for: %s", SEC_NOL); }
   item("LIVE-SEC", "security products with version (antivirus, EDR)", NSECP ? "OK" : "EMPTY", NSECP ? d : "no known security product found (this does not prove that there is none)"); }
 /* Windows Security Center names, written by LIVE-DEF */
 static void sec_registered(void) {

@@ -8,6 +8,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <ctype.h>
 #include <io.h>
+#include <winsock2.h>     /* types only: no function of it is used, so the program does not need ws2_32.dll */
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <winsvc.h>
 #include <sddl.h>
@@ -19,11 +21,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stddef.h>
 #include "hash.h"
 #include "iphlp2.h"
 #include "progress.h"
 
-#define C0F_VERSION "0.4.2"
+#define C0F_VERSION "0.4.3"
 #define OFFICIAL_KEY "RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p"
 #define PM 1040
 #define ITEM_LIMIT_SEC 1800
@@ -35,8 +38,12 @@ static char HOST_RAW[64]; static char KITDETAIL[4096], KITTMP[PM];
 static char HELPER[PM], Z7[PM], MINISIGN[PM];
 static int OPT_NORAM, RAM_OK, NOADMIN;
 static char RAMTOOL[PM];
+static volatile uint64_t NOW_POS = (uint64_t)-1;   /* bytes of the current file that are hashed: for the progress line; -1 = not known */
+static char IMG_ON[64];   /* in image mode: the name of this computer */
+static int img_user(PSID sid, char *o, size_t n); static int img_get(const char *sub, const char *name, char *o, size_t n, uint64_t *num); static int img_dw(const char *sub, const char *name, DWORD *out); static int img_nvalues(const char *sub);
+static int IMG;   /* --image E: collects from another drive (a mounted disk image) instead of this computer */
 static int OPT_YES, OPT_DRY, OPT_KEEPWORK, OPT_NOARC, IS64;
-static int OPT_UNATT, OPT_VERIFY, OPT_CTRIMG, OPT_DBFOR, OPT_TEMP = 1;
+static int OPT_UNATT, OPT_VERIFY, OPT_CTRDATA, OPT_DBFOR, OPT_TEMP = 1;
 static int N_OK, N_EMPTY, N_NOTFOUND, N_FAIL, N_PART, N_SKIPITEM;
 static FILE *ITEMS, *FAILS, *LOGF;
 static char HTMLNAME[512];
@@ -83,9 +90,9 @@ static int file_hash(const char *path, char sha[65], char md5[33], uint64_t *siz
   wchar_t w[PM]; u2wp(path, w, PM);
   HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
   if (h == INVALID_HANDLE_VALUE) return -1;
-  dualhash d; dual_init(&d); static unsigned char buf[1 << 20]; DWORD got; uint64_t tot = 0;
-  while (ReadFile(h, buf, sizeof buf, &got, NULL) && got) { dual_update(&d, buf, got); tot += got; }
-  CloseHandle(h); dual_final(&d, sha, md5); if (size) *size = tot; return 0;
+  dualhash d; dual_init(&d); static unsigned char buf[1 << 20]; DWORD got; uint64_t tot = 0; NOW_POS = 0;
+  while (ReadFile(h, buf, sizeof buf, &got, NULL) && got) { dual_update(&d, buf, got); tot += got; NOW_POS = tot; }
+  NOW_POS = (uint64_t)-1; CloseHandle(h); dual_final(&d, sha, md5); if (size) *size = tot; return 0;
 }
 static FILE *fopen_u(const char *path, const wchar_t *mode) { wchar_t w[PM]; u2wp(path, w, PM); return _wfopen(w, mode); }
 static void csvq(FILE *f, const char *s) { fputc('"', f); for (; *s; s++) { if (*s == '"') fputc('"', f); fputc(*s, f); } fputc('"', f); }
@@ -281,6 +288,7 @@ typedef struct { FILE *f; int n; uint64_t sum; int skip; } lst;
 #include "cat.inc"
 /* ---------------------------------------------------------------- live data, written as CSV */
 static FILE *csvopen(const char *name, const char *header) { char p[PM]; snprintf(p, sizeof p, "%s\\live\\%s", WORK, name); FILE *f = fopen_u(p, L"wb"); if (f) fprintf(f, "%s\n", header); return f; }
+#include "live3.inc"
 static void live_system(void) {
   FILE *f = csvopen("system.csv", "key,value"); if (!f) { item("LIVE-SYS", "system facts", "FAILED", "cannot write"); return; }
   char b[PM], t[64]; wchar_t w[256]; DWORD n = 256; MEMORYSTATUSEX ms; ms.dwLength = sizeof ms; SYSTEM_INFO si; GetSystemInfo(&si);
@@ -289,10 +297,10 @@ static void live_system(void) {
   n = 256; if (GetUserNameW(w, &n)) { w2u(w, b, sizeof b); fprintf(f, "run_as_user,"); csvq(f, b); fprintf(f, "\n"); }
   utc_now(t, sizeof t); fprintf(f, "utc_now,%s\n", t); local_now(t, sizeof t); fprintf(f, "local_now,%s\n", t);
   typedef ULONGLONG (WINAPI *gt64_t)(void); gt64_t g = (gt64_t)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetTickCount64");
-  fprintf(f, "uptime_seconds,%llu\n", g ? (unsigned long long)(g() / 1000) : (unsigned long long)(GetTickCount() / 1000));
+  { unsigned long long up = g ? (unsigned long long)g() : (unsigned long long)GetTickCount(); fprintf(f, "uptime_seconds,%llu\n", up / 1000); sys_facts(f, up); }
   fprintf(f, "logical_processors,%lu\n", (unsigned long)si.dwNumberOfProcessors);
   if (GlobalMemoryStatusEx(&ms)) fprintf(f, "physical_memory_bytes,%llu\n", (unsigned long long)ms.ullTotalPhys);
-  fprintf(f, "system_drive,%s\n", DRV); fclose(f); item("LIVE-SYS", "system facts (OS, host, time, memory)", "OK", "system.csv");
+  fprintf(f, "system_drive,%s\n", DRV); fclose(f); item("LIVE-SYS", "system facts (OS, host, time, time zone, last boot, hardware, PowerShell)", "OK", "system.csv");
 }
 /* The service control manager is asked over RPC with no time limit. On one Windows 11 machine a call never returned right
    after the RAM driver was unloaded and the whole collection stood still. So the work runs in a helper thread: if it does not
@@ -355,24 +363,24 @@ static void live_network(void) {
   typedef DWORD (WINAPI *get_t)(PVOID, PDWORD, BOOL, ULONG, int, ULONG); get_t gt = (get_t)(void *)GetProcAddress(m, "GetExtendedTcpTable"), gu = (get_t)(void *)GetProcAddress(m, "GetExtendedUdpTable");
   static const char *tst[] = { "", "closed", "listen", "syn_sent", "syn_rcvd", "established", "fin_wait1", "fin_wait2", "close_wait", "closing", "last_ack", "time_wait", "delete_tcb" };
   int n = 0, n6 = 0, nu6 = 0; char a[24], b[24], a6[64], b6[64]; DWORD e6 = 0, eu6 = 0;
-  FILE *f = csvopen("tcp.csv", "local_address,local_port,remote_address,remote_port,state,pid");
+  FILE *f = csvopen("tcp.csv", "local_address,local_port,remote_address,remote_port,state,pid,process,path"); pids_load();
   if (f && gt) { DWORD sz = 0; gt(NULL, &sz, TRUE, 2, 5, 0); MIB_TCPTABLE_OWNER_PID *t = (MIB_TCPTABLE_OWNER_PID *)malloc(sz + 4096);
     if (t && gt(t, &sz, TRUE, 2, 5, 0) == NO_ERROR) for (DWORD i = 0; i < t->dwNumEntries; i++, n++) { MIB_TCPROW_OWNER_PID *r = &t->table[i]; ip4(r->dwLocalAddr, a); ip4(r->dwRemoteAddr, b);
-      fprintf(f, "%s,%u,%s,%u,%s,%lu\n", a, (unsigned)(((r->dwLocalPort & 255) << 8) | ((r->dwLocalPort >> 8) & 255)), b, (unsigned)(((r->dwRemotePort & 255) << 8) | ((r->dwRemotePort >> 8) & 255)), r->dwState < 13 ? tst[r->dwState] : "?", (unsigned long)r->dwOwningPid); }
+      fprintf(f, "%s,%u,%s,%u,%s,%lu", a, (unsigned)(((r->dwLocalPort & 255) << 8) | ((r->dwLocalPort >> 8) & 255)), b, (unsigned)(((r->dwRemotePort & 255) << 8) | ((r->dwRemotePort >> 8) & 255)), r->dwState < 13 ? tst[r->dwState] : "?", (unsigned long)r->dwOwningPid); pid_cols(f, r->dwOwningPid); fputc('\n', f); }
     free(t); }
   if (f && gt) { DWORD *t = (DWORD *)net_table(gt, 23, 5, &e6);   /* 23 = AF_INET6 */
     if (t) { tcp6row *r = (tcp6row *)(t + 1); for (DWORD i = 0; i < t[0]; i++, r++, n6++) { ip6(r->la, r->lscope, a6, sizeof a6); ip6(r->ra, r->rscope, b6, sizeof b6);
-      fprintf(f, "%s,%u,%s,%u,%s,%lu\n", a6, PORT16(r->lport), b6, PORT16(r->rport), r->state < 13 ? tst[r->state] : "?", (unsigned long)r->pid); } free(t); } }
+      fprintf(f, "%s,%u,%s,%u,%s,%lu", a6, PORT16(r->lport), b6, PORT16(r->rport), r->state < 13 ? tst[r->state] : "?", (unsigned long)r->pid); pid_cols(f, r->pid); fputc('\n', f); } free(t); } }
   if (f) fclose(f);
-  FILE *g = csvopen("udp.csv", "local_address,local_port,pid"); int nu = 0;
+  FILE *g = csvopen("udp.csv", "local_address,local_port,pid,process,path"); int nu = 0;
   if (g && gu) { DWORD sz = 0; gu(NULL, &sz, TRUE, 2, 1, 0); MIB_UDPTABLE_OWNER_PID *t = (MIB_UDPTABLE_OWNER_PID *)malloc(sz + 4096);
     if (t && gu(t, &sz, TRUE, 2, 1, 0) == NO_ERROR) for (DWORD i = 0; i < t->dwNumEntries; i++, nu++) { MIB_UDPROW_OWNER_PID *r = &t->table[i]; ip4(r->dwLocalAddr, a);
-      fprintf(g, "%s,%u,%lu\n", a, (unsigned)(((r->dwLocalPort & 255) << 8) | ((r->dwLocalPort >> 8) & 255)), (unsigned long)r->dwOwningPid); }
+      fprintf(g, "%s,%u,%lu", a, (unsigned)(((r->dwLocalPort & 255) << 8) | ((r->dwLocalPort >> 8) & 255)), (unsigned long)r->dwOwningPid); pid_cols(g, r->dwOwningPid); fputc('\n', g); }
     free(t); }
   if (g && gu) { DWORD *t = (DWORD *)net_table(gu, 23, 1, &eu6);
-    if (t) { udp6row *r = (udp6row *)(t + 1); for (DWORD i = 0; i < t[0]; i++, r++, nu6++) { ip6(r->la, r->lscope, a6, sizeof a6); fprintf(g, "%s,%u,%lu\n", a6, PORT16(r->lport), (unsigned long)r->pid); } free(t); } }
+    if (t) { udp6row *r = (udp6row *)(t + 1); for (DWORD i = 0; i < t[0]; i++, r++, nu6++) { ip6(r->la, r->lscope, a6, sizeof a6); fprintf(g, "%s,%u,%lu", a6, PORT16(r->lport), (unsigned long)r->pid); pid_cols(g, r->pid); fputc('\n', g); } free(t); } }
   if (g) fclose(g);
-  FreeLibrary(m); char d[200]; snprintf(d, sizeof d, "tcp.csv %d rows IPv4 + %d IPv6, udp.csv %d rows IPv4 + %d IPv6", n, n6, nu, nu6);
+  pids_free(); FreeLibrary(m); char d[200]; snprintf(d, sizeof d, "tcp.csv %d rows IPv4 + %d IPv6, udp.csv %d rows IPv4 + %d IPv6", n, n6, nu, nu6);
   if (e6 || eu6) snprintf(d + strlen(d), sizeof d - strlen(d), "; IPv6 table not readable (Windows error tcp %lu, udp %lu)", (unsigned long)e6, (unsigned long)eu6);
   item("LIVE-NET", "network connections with owning process (IPv4 and IPv6)", (n + nu + n6 + nu6) ? "OK" : "EMPTY", d);
 }
@@ -381,8 +389,10 @@ static void live_network(void) {
 #include "live2.inc"
 #include "smb.inc"
 #include "hive.inc"
+#include "image.inc"
 #include "bkeys.inc"
 #include "analysis.inc"
+#include "sha1.inc"
 #include "visib.inc"
 #include "drives.inc"
 #include "secprod.inc"
@@ -426,6 +436,7 @@ static void write_texts(const char *report, const char *custody, const char *arc
   for (int i = 0; i < 2; i++) { FILE *x = o[i]; if (!x) continue;
     fprintf(x, "C0F for Windows %s - %s\n===================================================\n", C0F_VERSION, i == 0 ? "collection report" : "chain of custody summary");
     fprintf(x, "Host            : %s (%s)\nSystem          : %s, version %s, %s\nStarted (UTC)   : %s   local: %s\nFinished (UTC)  : %s   local: %s\n", HOST, HOSTIP, OSNAME, OSVER, ARCH, TS_START_UTC, TS_START_LOCAL, TS_END_UTC, TS_END_LOCAL);
+    if (IMG) fprintf(x, "Source          : a disk image or disk of this host, mounted as drive %s on the computer %s; no live data\n", DRV, IMG_ON);
     fprintf(x, "Case ID         : %s\nIncident name   : %s\nCollector name  : %s\n", CASE_ID, INCIDENT, COLLECTOR);
     fprintf(x, "Run ID          : %s   (the same in both logs and in the folder name)\nFolder          : C0F_%s\n", RUNID, RUNID);
     fprintf(x, "Kit             : %s\n", KITSTATE); if (NOADMIN) fprintf(x, "ADMIN WARNING   : not run as administrator; raw disk, RAM and some system data could not be collected. Analysis of this result may be incomplete.\n"); if (!KITOK) fprintf(x, "KIT WARNING     : the kit check did not pass; the collection ran anyway. Verify the kit and treat this result with care.\n");
@@ -436,7 +447,7 @@ static void write_texts(const char *report, const char *custody, const char *arc
       fprintf(x, "  password      : %s%s%s\n", PW_SRC, !strcmp(PW_SRC, "short hostname") ? " = " : "", !strcmp(PW_SRC, "short hostname") ? PW : ""); }
     if (TIMES[0]) fprintf(x, "Time used%s\n%s", arcsha ? "" : " (hashing and the archive follow: see the report beside the archive)", TIMES);
     fprintf(x, "Files           : items.csv, failures.csv, errors.csv (cause and fix), c0f-run.log (times), tools-used.csv, hashes.csv, raw\\ (copies from the volume), live\\ (API data)\n");
-    fprintf(x, "Note            : raw copies are read from the volume while Windows runs; the system keeps changing. Authorized use only.\n");
+    fprintf(x, IMG ? "Note            : only files of drive %s were read; C0F writes nothing to it. Mount an image read-only: Windows itself can change a disk that is mounted for writing. Authorized use only.\n" : "Note            : raw copies are read from the volume while Windows runs; the system keeps changing. Authorized use only.\n", DRV);
     fclose(x); }
 }
 
@@ -474,6 +485,9 @@ static void usage(void) {
          "  support log                C0F_<run ID>.support.log next to the archive: send this one when something goes wrong\n"
          "                             (no host name, address, user, case or collector in it)\n"
          "  during the collection      Ctrl+C asks whether to stop; what was collected so far is kept\n\n"
+         "collect from a disk image or a disk of another Windows computer\n"
+         "  c0f.exe --image E:         E: is the drive letter of its mounted Windows partition (mount it read-only). Files, $MFT, USN\n"
+         "                             journal, registry and event logs; no live data. Can be used together with --unattended\n\n"
          "verify the kit only (nothing is collected)\n"
          "  c0f.exe --verify           check the signature and every file of the kit, write kit_verify_report.log\n"
          "                             (host, IP, date, time), then exit\n\n"
@@ -491,7 +505,7 @@ static void log_runinfo(void) {
   MEMORYSTATUSEX ms; memset(&ms, 0, sizeof ms); ms.dwLength = sizeof ms; GlobalMemoryStatusEx(&ms); char a[32], b[32], c[32]; human(ms.ullTotalPhys, a, 32); human(space_free(), b, 32); human(SPACE_FLOOR, c, 32); char un[256] = ""; wchar_t w[256]; DWORD n = 256; if (GetUserNameW(w, &n)) w2u(w, un, sizeof un);
   logf_("RUNINFO c0f=%s os=%s version=%s arch=%s (%s-bit) admin=%s ram=%s cpu=%s output_free=%s floor=%s kit=%s", C0F_VERSION, OSNAME, OSVER, ARCH, IS64 ? "64" : "32", NOADMIN ? "NO" : "yes", a, cpu_name(), b, c, KITSTATE);
   log_priv("RUNINFO host=%s ip=%s user=%s output=%s", HOST, HOSTIP, un, OUTBASE);
-  logf_("RUNINFO answers: unattended=%d debug=%d ram_dump=%d container_images=%d database_forensics=%d", OPT_UNATT, OPT_DEBUG, RAM_OK, OPT_CTRIMG, OPT_DBFOR);
+  logf_("RUNINFO answers: image=%s unattended=%d debug=%d ram_dump=%d container_data=%d database_forensics=%d", IMG ? DRV : "no", OPT_UNATT, OPT_DEBUG, RAM_OK, OPT_CTRDATA, OPT_DBFOR);
   sec_detect();
 }
 
@@ -500,7 +514,7 @@ static void scrub_init(void) {
   char t[PM], u[256] = ""; wchar_t w[256]; DWORD n = 256;
   scrub_add(OUTBASE, "<output>", 0);
   if (GetUserNameW(w, &n)) { w2u(w, u, sizeof u); user_tag(u, t, sizeof t); }
-  scrub_add(HOST_RAW, "<host>", 1); scrub_add(HOST, "<host>", 1); if (strcmp(HOSTIP, "127.0.0.1")) scrub_add(HOSTIP, "<ip>", 1);
+  scrub_add(HOST_RAW, "<host>", 1); scrub_add(HOST, "<host>", 1); if (IMG) scrub_add(IMG_ON, "<this computer>", 1); else if (strcmp(HOSTIP, "127.0.0.1")) scrub_add(HOSTIP, "<ip>", 1);
   n = 256; if (GetComputerNameExW(ComputerNameNetBIOS, w, &n)) { w2u(w, u, sizeof u); scrub_add(u, "<host>", 1); }
   n = 256; if (GetComputerNameExW(ComputerNameDnsDomain, w, &n)) { w2u(w, u, sizeof u); scrub_add(u, "<domain>", 1); }
   static const wchar_t *const ev[] = { L"USERDOMAIN", L"USERDNSDOMAIN" }; for (int i = 0; i < 2; i++) { n = GetEnvironmentVariableW(ev[i], w, 256); if (n && n < 256) { w2u(w, u, sizeof u); if (_stricmp(u, "WORKGROUP") && _stricmp(u, "NT AUTHORITY")) scrub_add(u, "<domain>", 1); } }
@@ -521,11 +535,12 @@ static void support_end(const char *result) { logf_("RUN END %s", result); if (S
 
 int wmain(int argc, wchar_t **wa) {
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);   /* no "There is no disk in the drive" window: an empty card reader must not stop the collection; helper programs inherit this */
-  int i; char outopt[PM] = "";
+  int i; char outopt[PM] = "", imgarg[PM] = "";
   for (i = 1; i < argc; i++) { char a[PM]; w2u(wa[i], a, sizeof a);
     if (!strcmp(a, "--unattended")) { OPT_UNATT = 1; if (i + 1 < argc) { char nx[PM]; w2u(wa[i + 1], nx, sizeof nx); if (strncmp(nx, "--", 2) != 0) { snprintf(CONFFILE, sizeof CONFFILE, "%s", nx); i++; } } }
     else if (!strcmp(a, "--verify") || !strcmp(a, "--self-test")) OPT_VERIFY = 1;
     else if (!strcmp(a, "--debug")) OPT_DEBUG = 1;
+    else if (!strcmp(a, "--image")) { IMG = 1; if (i + 1 < argc) w2u(wa[++i], imgarg, sizeof imgarg); }
     else if (!strcmp(a, "--version")) { printf("C0F for Windows %s\n", C0F_VERSION); return 0; }
     else if (!strcmp(a, "--parse-evtx") && i + 2 < argc) {                              /* convert ONE .evtx file to CSV, nothing else */
       char src[PM], dst[PM]; w2u(wa[i + 1], src, sizeof src); w2u(wa[i + 2], dst, sizeof dst); FILE *o = fopen_u(dst, L"wb"); if (!o) { fprintf(stderr, "cannot write %s\n", dst); return 3; }
@@ -540,9 +555,10 @@ int wmain(int argc, wchar_t **wa) {
   /* the 32-bit launcher must see the real System32, not the redirected one */
   typedef BOOL (WINAPI *dis_t)(PVOID *); dis_t dis = (dis_t)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "Wow64DisableWow64FsRedirection"); PVOID old = NULL; if (dis) dis(&old);
   SetUnhandledExceptionFilter(crash_filter); diag_init();
-  os_detect(); host_identity(); kit_paths(); make_name(); runid_make(); prog_make();
+  os_detect(); host_identity(); if (IMG && !image_init(imgarg)) return 2;
+  kit_paths(); make_name(); runid_make(); prog_make();
   ON_CLOSE = discard_work;                                           /* window closed at the start question: leave nothing behind */
-  { wchar_t sd[PM]; char u[PM]; if (GetSystemDirectoryW(sd, PM)) { w2u(sd, u, sizeof u); DRV[0] = u[0]; DRV[1] = ':'; DRV[2] = 0; } }
+  if (!IMG) { wchar_t sd[PM]; char u[PM]; if (GetSystemDirectoryW(sd, PM)) { w2u(sd, u, sizeof u); DRV[0] = u[0]; DRV[1] = ':'; DRV[2] = 0; } }
   if (OPT_UNATT) { if (!CONFFILE[0]) snprintf(CONFFILE, sizeof CONFFILE, "%s\\c0f.conf", KIT); if (!read_conf()) return 2; }
   if (OPT_UNATT) db_env_take();
 
@@ -557,7 +573,7 @@ int wmain(int argc, wchar_t **wa) {
     say("The integrity of the C0F tools may be compromised, changed or tampered with. This can affect the integrity of the data collected with them.");
     say("Download the kit again from the official C0F repository and verify it (docs\\VERIFY.md): https://github.com/sheloab/Corpus-0mnia-Forensics-for-Windows/releases");
     say("C0F continues anyway: evidence first. The report records this status."); }
-  say_id("Host %s (%s), %s, version %s, %s", HOST, HOSTIP, OSNAME, OSVER, ARCH);
+  say_id("Host %s (%s), %s, version %s, %s", HOST, HOSTIP, OSNAME, OSVER, ARCH); if (IMG) say_id("DISK IMAGE: the Windows on drive %s is examined. No live data of this computer (%s) is collected.", DRV, IMG_ON);
   /* administrator: opening the raw volume read-only is the real test */
   { wchar_t v[16]; _snwprintf(v, 16, L"\\\\.\\%hs", DRV); HANDLE h = CreateFileW(v, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) { NOADMIN = 1; say("WARNING: C0F is NOT running with administrator rights (cannot open the raw volume %s, error %lu).", DRV, (unsigned long)GetLastError());
@@ -570,6 +586,7 @@ int wmain(int argc, wchar_t **wa) {
   snprintf(outopt, sizeof outopt, "%s", OUT_ANSWER);
   snprintf(OUTBASE, sizeof OUTBASE, "%s", outopt[0] ? outopt : KIT); if (!outopt[0]) { char t[PM]; snprintf(t, sizeof t, "%s\\%s", KIT, HOST); snprintf(OUTBASE, sizeof OUTBASE, "%s", t); }
   { wchar_t wr[PM], wf[PM]; u2w(OUTBASE, wr, PM); if (GetFullPathNameW(wr, PM, wf, NULL)) w2u(wf, OUTBASE, sizeof OUTBASE); }
+  if (IMG && toupper((unsigned char)OUTBASE[0]) == DRV[0] && OUTBASE[1] == ':') { fprintf(stderr, "[C0F] ERROR: the output folder %s is on the examined drive. Choose a folder on another drive.\n", OUTBASE); return 2; }
   /* the archive password is the real short host name (a double quote would break the 7-Zip command line: then the cleaned name is used) */
   snprintf(PW, sizeof PW, "%s", HOST_RAW); strcpy(PW_SRC, "short hostname");
   if (!PW[0] || strchr(PW, '"')) { snprintf(PW, sizeof PW, "%s", HOST); say("WARNING: the host name is empty or contains a double quote: the cleaned host name is the archive password (shown at the end)."); }
@@ -598,9 +615,11 @@ int wmain(int argc, wchar_t **wa) {
   ULARGE_INTEGER fr, tot, tf; wchar_t wo[PM]; u2w(OUTBASE, wo, PM); fr.QuadPart = tot.QuadPart = 0; GetDiskFreeSpaceExW(wo, &fr, &tot, &tf);
   uint64_t need = OPT_NOARC ? EST_RAW : EST_RAW * 2, floor_ = tot.QuadPart / 20; if (floor_ < (1ULL << 30)) floor_ = 1ULL << 30; SPACE_FLOOR = floor_; wcscpy(SPACE_PATH, wo); int space_ok = fr.QuadPart >= need + floor_;
   char s1[32], s2[32], s3[32], s4[32]; human(EST_RAW, s1, 32); human(need, s2, 32); human(fr.QuadPart, s3, 32); human(floor_, s4, 32);
-  printf("\n==============================================================================\n  READ THIS BEFORE YOU CONTINUE\n==============================================================================\n"
-         "  This program collects evidence from THIS running Windows system: registry hives, event logs,\n  $MFT, USN journal, Prefetch, tasks, processes, services and network state.\n  Unless you answered N to the memory dump question it also takes a RAM image: a signed kernel driver is loaded for a few minutes.\n"
-         "  It writes to the output folder and the system keeps changing while it runs.\n  The result contains password hashes and personal data: authorized use only.\n\n"
+  printf("\n==============================================================================\n  READ THIS BEFORE YOU CONTINUE\n==============================================================================\n");
+  if (IMG) printf("  This program collects evidence from the Windows system on drive %s (host %s): registry hives, event logs,\n  $MFT, USN journal, Prefetch and other files. It collects no live data and nothing of this computer.\n  It writes only to the output folder. Do not unmount the image before the collection has finished.\n", DRV, HOST);
+  else printf("  This program collects evidence from THIS running Windows system: registry hives, event logs,\n  $MFT, USN journal, Prefetch, tasks, processes, services and network state.\n  Unless you answered N to the memory dump question it also takes a RAM image: a signed kernel driver is loaded for a few minutes.\n"
+         "  It writes to the output folder and the system keeps changing while it runs.\n");
+  printf("  The result contains password hashes and personal data: authorized use only.\n\n"
          "  Output folder : %s\n  Space needed  : about %s of collected data%s = %s\n  Free space    : %s   (hard floor kept free: %s)  -> %s\n"
          "  Archive       : %s.7z (7-Zip AES-256, file names encrypted)\n  Password      : %s\n==============================================================================\n\n",
          OUTBASE, s1, OPT_NOARC ? " (no archive is made)" : " + the same again for the archive", s2, s3, s4, space_ok ? "OK" : "NOT ENOUGH SPACE", NAME, "the short host name");
@@ -620,15 +639,16 @@ int wmain(int argc, wchar_t **wa) {
     MEMORYSTATUSEX ms; memset(&ms, 0, sizeof ms); ms.dwLength = sizeof ms; GlobalMemoryStatusEx(&ms);
     snprintf(det, sizeof det, "physmem.raw %llu bytes (installed %llu); WinPmem exit code %lu (this tool reports non-zero even after a complete image, so the verdict uses the image size); an image smaller than the installed RAM means the dump stopped early", (unsigned long long)isz, (unsigned long long)ms.ullTotalPhys, (unsigned long)rc);
     item("MEM-RAM", "RAM image (WinPmem)", r < 0 ? "FAILED" : r == 1 ? "TIMEOUT" : (isz >= ms.ullTotalPhys - (ms.ullTotalPhys >> 4)) ? "OK" : isz ? "PARTIAL" : "FAILED", det); }
-  else item("MEM-RAM", "RAM image (WinPmem)", "SKIPPED", OPT_NORAM ? "answer N: the memory dump was skipped by the operator" : "winpmem is not in this kit");
-  stage(SG_LIVE, 27);   /* the number of DO lines of the live state */
-#define DO(id, text, call) do { if (STOP) item(id, text, "SKIPPED", "stopped by the operator (Ctrl+C) before this step"); else { step(text); call; step(NULL); } SG_DONE++; } while (0)
+  else item("MEM-RAM", "RAM image (WinPmem)", "SKIPPED", IMG ? "disk image: there is no memory to read" : OPT_NORAM ? "answer N: the memory dump was skipped by the operator" : "winpmem is not in this kit");
+  stage(SG_LIVE, IMG ? 30 : 29);   /* the number of DO lines of the live state */
+#define DO(id, text, call) do { if (STOP) item(id, text, "SKIPPED", "stopped by the operator (Ctrl+C) before this step"); else if (IMG && img_skip(id)) item(id, text, "SKIPPED", img_skip(id)); else { step(text); call; step(NULL); } SG_DONE++; } while (0)
+  if (IMG) DO("IMG-FACTS", "Facts of the examined Windows", image_facts());
   DO("LIVE-SYS", "System facts", live_system()); DO("LIVE-SEC", "Security products", live_security()); DO("LIVE-PROC", "Processes (with hashes)", live_processes()); DO("LIVE-NET", "Network connections", live_network()); DO("LIVE-AUDIT", "Audit policy", live_audit()); DO("LIVE-SMB", "SMB sessions, open files, shares, permissions", live_smb());
   DO("LIVE-EVT", "Newest events", live_events()); DO("LIVE-MOD", "Loaded modules", live_modules()); DO("LIVE-INJ", "Injected code and changed libraries in memory", live_helper("LIVE-INJ", "injected code, hidden program images and changed system libraries in memory", "memscan", 1800));
   DO("LIVE-HND", "Open handles", live_helper("LIVE-HND", "open handles of every process, named pipes", "handles", 900)); DO("LIVE-KRN", "Kernel modules", live_helper("LIVE-KRN", "loaded kernel modules and kernel trust state", "kernel", 120)); DO("LIVE-NET2", "Adapters, routes, DNS cache, logon sessions", live_network2()); DO("LIVE-SVC", "Services and drivers", live_services()); DO("LIVE-DRV", "Drives", live_drives()); DO("LIVE-ACC", "Accounts and groups", live_accounts());
   DO("LIVE-REG", "Live registry", live_registry()); DO("LIVE-PROG", "Installed programs", live_programs());
   DO("LIVE-TASK", "Scheduled tasks", com_item("LIVE-TASK", "scheduled tasks as a table, with a check against the registry", q_tasks, 300)); DO("LIVE-WMI", "WMI event subscriptions", com_item("LIVE-WMI", "WMI event subscriptions (filters, consumers, bindings)", q_wmisubs, 180));
-  DO("LIVE-FIX", "Installed updates", com_item("LIVE-FIX", "installed Windows updates (hotfixes)", q_hotfix, 300)); DO("LIVE-BDE", "BitLocker", com_item("LIVE-BDE", "BitLocker status of every volume", q_bitlocker, 120));
+  DO("LIVE-FIX", "Installed updates", com_item("LIVE-FIX", "installed Windows updates (hotfixes)", q_hotfix, 300)); DO("LIVE-BDE", "BitLocker", com_item("LIVE-BDE", "BitLocker status of every volume", q_bitlocker, 120)); DO("LIVE-HW", "Hardware", com_item("LIVE-HW", "computer maker, model, serial number, BIOS, processor, memory modules", q_hardware, 120)); DO("LIVE-VOL", "Volume health", com_item("LIVE-VOL", "health of volumes and disks", q_volumes, 120));
   DO("LIVE-DEF", "Defender status", com_item("LIVE-DEF", "Microsoft Defender status, detections, threats; registered antivirus products", q_defender, 180); sec_registered()); DO("LIVE-RP", "Restore points", com_item("LIVE-RP", "system restore points and shadow copies", q_restore, 180));
   DO("LIVE-ENV", "Environment", live_env()); DO("LIVE-TIME", "Time evidence", live_time()); DO("LIVE-CTR", "Containers", live_containers()); DO("LIVE-DB", "Database live queries", live_db());
   write_catalog(); write_os_profile();
@@ -640,8 +660,11 @@ int wmain(int argc, wchar_t **wa) {
     snprintf(od, sizeof od, "%s\\raw\\mft", WORK); dir_make(od); snprintf(oc, sizeof oc, "%s\\raw\\mft.console.txt", WORK); snprintf(cmd, sizeof cmd, "\"%s\" mft %s \"%s\"", HELPER, DRV, od); step("NTFS file table ($MFT) and file list"); r = run(cmd, oc, NULL, ITEM_LIMIT_SEC, &rc); step(NULL);
     snprintf(det, sizeof det, "raw$MFT + mft.csv + bodyfile (parsed from the copy); c0f-ntfs exit %lu", (unsigned long)rc); item("RAW-MFT", "$MFT copy, mft.csv, bodyfile", r < 0 ? "FAILED" : r == 2 ? "PARTIAL" : r == 1 ? "TIMEOUT" : rc == 0 ? "OK" : rc == 1 ? "PARTIAL" : "FAILED", r == 2 ? "NO_SPACE: stopped at the free space floor, the copy is incomplete" : det); }
     if (!no_space("RAW-USN", "USN change journal", 0)) {
-    snprintf(od, sizeof od, "%s\\raw\\usn", WORK); dir_make(od); snprintf(b, sizeof b, "%s\\C_UsnJrnl.J", od); snprintf(oc, sizeof oc, "%s\\raw\\usn.console.txt", WORK); snprintf(cmd, sizeof cmd, "\"%s\" usn %s \"%s\"", HELPER, DRV, b); step("USN change journal"); watch_file(b, 0); r = run(cmd, oc, NULL, ITEM_LIMIT_SEC, &rc); step(NULL);
-    snprintf(det, sizeof det, "$Extend\\$UsnJrnl:$J; c0f-ntfs exit %lu", (unsigned long)rc); item("RAW-USN", "USN change journal", r < 0 ? "FAILED" : r == 2 ? "PARTIAL" : r == 1 ? "TIMEOUT" : rc == 0 ? "OK" : "FAILED", r == 2 ? "NO_SPACE: stopped at the free space floor, the copy is incomplete" : det); } }
+    snprintf(od, sizeof od, "%s\\raw\\usn", WORK); dir_make(od); snprintf(b, sizeof b, "%s\\%c_UsnJrnl.J", od, DRV[0]); snprintf(oc, sizeof oc, "%s\\raw\\usn.console.txt", WORK); snprintf(cmd, sizeof cmd, "\"%s\" usn %s \"%s\"", HELPER, DRV, b); step("USN change journal"); watch_file(b, 0); r = run(cmd, oc, NULL, ITEM_LIMIT_SEC, &rc); step(NULL);
+    int nj = 0; if (!r && rc == 1) { char t[1024]; FILE *f = fopen_u(oc, L"rb"); if (f) { size_t n = fread(t, 1, sizeof t - 1, f); t[n] = 0; nj = strstr(t, "not found: ") != NULL; fclose(f); } }   /* the volume has no journal: not an error of the copier */
+    if (nj) snprintf(det, sizeof det, "this volume has no USN change journal (never created, or deleted)");
+    else snprintf(det, sizeof det, "$Extend\\$UsnJrnl:$J; c0f-ntfs exit %lu", (unsigned long)rc);
+    item("RAW-USN", "USN change journal", r < 0 ? "FAILED" : r == 2 ? "PARTIAL" : r == 1 ? "TIMEOUT" : rc == 0 ? "OK" : nj ? "NOT_FOUND" : "FAILED", r == 2 ? "NO_SPACE: stopped at the free space floor, the copy is incomplete" : det); } }
   RUN_GUARD = 0;
   stage(SG_ANA, 10);
   DO("PARSE-EVTX", "Reading the event logs", parse_evtx_all()); DO("PARSE-PF", "Reading Prefetch", parse_prefetch_all()); DO("PARSE-REG", "Reading the registry hives", parse_registry_all()); DO("PARSE-DRV", "Drives connected in the past", parse_drives()); DO("PARSE-BKEYS", "Browser keys", parse_browser_keys());
@@ -676,18 +699,18 @@ int wmain(int argc, wchar_t **wa) {
     support_end("archive NOT created (no space)"); return 6; }
   if (!arc_ok) { err_row("ARCHIVE", "encrypted archive (7-Zip)", "the archive was not created or its test failed"); finish_times(); support_end("ARCHIVE FAILED"); fprintf(stderr, "ARCHIVE FAILED (7za exit %lu). The working folder is kept, NOT encrypted: %s\n", (unsigned long)rc, WORK); return 6; }
   char repo[PM], cuso[PM], shaf[PM]; snprintf(repo, sizeof repo, "%s\\%s.report.txt", OUTBASE, NAME); snprintf(cuso, sizeof cuso, "%s\\%s.custody.txt", OUTBASE, NAME); snprintf(shaf, sizeof shaf, "%s\\%s.sha256", OUTBASE, NAME);
-  FILE *sf = fopen_u(shaf, L"wb"); char shalist[PM] = "";
-  if (!split[0]) { file_hash(ARC, sha, md5, &asz); if (sf) fprintf(sf, "%s  %s.7z\n", sha, NAME); }
-  else for (int part = 1; part < 1000; part++) { char pp[PM + 8], h1[65], h2[33]; uint64_t sz1 = 0; snprintf(pp, sizeof pp, "%s.%03d", ARC, part); if (file_hash(pp, h1, h2, &sz1) != 0) break;
+  FILE *sf = fopen_u(shaf, L"wb"); char shalist[PM] = ""; step("Hashing the archive");
+  if (!split[0]) { now_file(ARC, file_size_u(ARC)); file_hash(ARC, sha, md5, &asz); if (sf) fprintf(sf, "%s  %s.7z\n", sha, NAME); }
+  else for (int part = 1; part < 1000; part++) { char pp[PM + 8], h1[65], h2[33]; uint64_t sz1 = 0; snprintf(pp, sizeof pp, "%s.%03d", ARC, part); now_file(pp, file_size_u(pp)); if (file_hash(pp, h1, h2, &sz1) != 0) break;
     asz += sz1; if (part == 1) snprintf(sha, sizeof sha, "%s", h1); if (sf) fprintf(sf, "%s  %s.7z.%03d\n", h1, NAME, part); snprintf(shalist, sizeof shalist, "%d part(s), SHA-256 of each in the .sha256 file", part); }
-  if (sf) fclose(sf);
+  now_file(NULL, 0); step(NULL); if (sf) fclose(sf);
   if (shalist[0]) say("FAT target: %s", shalist);
   logf_("ARCHIVE created and tested, %llu bytes, sha256 %s", (unsigned long long)asz, sha);
   if (!OPT_KEEPWORK) { step("Removing the working folder"); rmtree(WORK); step(NULL); }
   finish_times(); write_texts(repo, cuso, sha, asz, arc_ok);
   { char hs[32]; human(asz, hs, 32); printf("\n==============================================================================\n [C0F] COLLECTION FINISHED - status: %s\n", stopped ? "STOPPED BY THE OPERATOR (what was collected is in the archive)" : N_FAIL ? "WITH FAILURES (see failures.csv inside the archive)" : LOWSPACE ? "PARTIAL (low disk space: large items not run)" : N_PART ? "PARTIAL" : "COMPLETE");
     printf(" Output folder    : %s\n%s%s%s%s%s Evidence archive : %s   size: %s\n SHA-256          : %s\n Report (readable): %s\n Custody summary  : %s\n", OUTBASE, HTMLNAME[0] ? " HTML report      : inside the archive, after extracting: C0F_" : "", HTMLNAME[0] ? RUNID : "", HTMLNAME[0] ? "\\" : "", HTMLNAME, HTMLNAME[0] ? "\n" : "", ARC, hs, sha, repo, cuso);
-    if (!strcmp(PW_SRC, "short hostname")) printf(" Archive password : the short hostname of this system: %s\n", PW); else printf(" Archive password : set by %s\n", PW_SRC);
+    if (!strcmp(PW_SRC, "short hostname")) printf(" Archive password : the short hostname of %s: %s\n", IMG ? "the examined system" : "this system", PW); else printf(" Archive password : set by %s\n", PW_SRC);
     printf(" Collected: %d   Empty: %d   Not found / not applicable: %d   Failed/timeout: %d   Partial: %d\n", N_OK, N_EMPTY, N_NOTFOUND, N_FAIL, N_PART); }
   { char r[200]; snprintf(r, sizeof r, "%s | OK %d, empty %d, not found %d, skipped %d, failed %d, partial %d", stopped ? "stopped by the operator" : N_FAIL ? "with failures" : LOWSPACE || N_PART ? "partial" : "complete", N_OK, N_EMPTY, N_NOTFOUND, N_SKIPITEM, N_FAIL, N_PART); support_end(r); } printf("==============================================================================\n"); fflush(stdout);
   COLLECTING = 0; return N_FAIL || LOWSPACE || stopped ? 1 : 0;

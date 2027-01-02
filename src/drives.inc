@@ -25,6 +25,16 @@ static void dev_desc(HANDLE h, sdesc *d) {
   sd_str(b, got, s->VendorIdOffset, d->vendor, sizeof d->vendor); sd_str(b, got, s->ProductIdOffset, d->product, sizeof d->product); sd_str(b, got, s->ProductRevisionOffset, d->rev, sizeof d->rev); sd_str(b, got, s->SerialNumberOffset, d->serial, sizeof d->serial);
 }
 static HANDLE dev_open(const wchar_t *p) { return CreateFileW(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL); }   /* access 0: questions only */
+/* The kit and the output are normally on an external disk of the collector. Other files on it (earlier cases, tools) do not belong to this system, so it is not searched.
+ * Only a disk on a bus for external disks counts, and never the system drive: an internal data disk is searched also when the output goes there. */
+static int own_drive(int d) {
+  static signed char ext[26]; static int told; if (IMG || d < 0 || d > 25 || d == toupper((unsigned char)DRV[0]) - 'A') return 0;
+  const char *const o[3] = { KIT, WORK, SUPPATH }; int mine = 0; for (int i = 0; i < 3; i++) if (o[i][0] && o[i][1] == ':' && toupper((unsigned char)o[i][0]) - 'A' == d) mine = 1;
+  if (!mine) return 0;
+  if (!ext[d]) { wchar_t v[16]; _snwprintf(v, 16, L"\\\\.\\%c:", 'A' + d); HANDLE h = dev_open(v); sdesc s; memset(&s, 0, sizeof s); if (h != INVALID_HANDLE_VALUE) { dev_desc(h, &s); CloseHandle(h); }
+    ext[d] = s.ok && (s.removable || !strcmp(s.bus, "USB") || !strcmp(s.bus, "FireWire") || !strcmp(s.bus, "SD card") || !strcmp(s.bus, "MMC")) ? 1 : -1; }
+  if (ext[d] == 1 && !(told & (1 << d))) { told |= 1 << d; say("Drive %c: is an external disk with the C0F kit or output: it is not searched, its files do not belong to this system.", 'A' + d); }
+  return ext[d] == 1; }
 static void vol_tail(FILE *f, const wchar_t *dev) {                                 /* disk number, bus, vendor, product, serial of the disk behind a volume */
   sdesc d; memset(&d, 0, sizeof d); char dn[16] = ""; HANDLE h = dev_open(dev);
   if (h != INVALID_HANDLE_VALUE) { STORAGE_DEVICE_NUMBER sn; DWORD got = 0; if (DeviceIoControl(h, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &sn, sizeof sn, &got, NULL) && got >= sizeof sn && sn.DeviceType == FILE_DEVICE_DISK) snprintf(dn, sizeof dn, "%lu", (unsigned long)sn.DeviceNumber); dev_desc(h, &d); CloseHandle(h); }
@@ -160,13 +170,13 @@ static int setup_log(FILE *o, const char *path, const char *name) {             
   fclose(f); free(buf); return 1;
 }
 static void parse_drives(void) {
-  const char *what = "drives connected in the past (computer and every user)"; static char names[400][PM]; int n = 0, sys = 0, soft = 0, users = 0, bad = 0, logs = 0; char p[PM]; NDH = NDE = 0; NMD = 0; MD = (mdev *)calloc(MDMAX, sizeof *MD);
-  snprintf(p, sizeof p, "%s\\raw\\files", WORK); hive_find(p, names, &n, 400); if (!MD) { item("PARSE-DRV", what, "FAILED", "not enough memory"); return; }
+  const char *what = "drives connected in the past (computer and every user)"; static char names[1000][PM]; int n = 0, sys = 0, soft = 0, users = 0, bad = 0, logs = 0; char p[PM]; NDH = NDE = 0; NMD = 0; MD = (mdev *)calloc(MDMAX, sizeof *MD);
+  snprintf(p, sizeof p, "%s\\raw\\files", WORK); hive_find(p, names, &n, 1000); if (!MD) { item("PARSE-DRV", what, "FAILED", "not enough memory"); return; }
   if (no_space("PARSE-DRV", what, 0)) { free(MD); MD = NULL; return; }
   snprintf(p, sizeof p, "%s\\parsed", WORK); dir_make(p); snprintf(p, sizeof p, "%s\\parsed\\drive-history.csv", WORK); DHF = fopen_u(p, L"wb"); if (!DHF) { free(MD); MD = NULL; item("PARSE-DRV", what, "FAILED", "cannot write"); return; }
   fprintf(DHF, "kind,user,drive,device,serial,name_or_label,first_connected_utc,last_connected_utc,last_removed_utc,record_time_utc,network_path,detail,source\n");
   for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n && !STOP; i++) {         /* computer hives first: the user hives refer to their volume ids */
-    const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i]; int is_sys = !_stricmp(bn, "SYSTEM"), is_soft = !_stricmp(bn, "SOFTWARE"), is_user = !_stricmp(bn, "NTUSER.DAT"); if (pass ? !is_user : !(is_sys || is_soft)) continue;
+    const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i]; int is_sys = !_stricmp(bn, "SYSTEM"), is_soft = !_stricmp(bn, "SOFTWARE"), is_user = !_stricmp(bn, "NTUSER.DAT"); if ((pass ? !is_user : !(is_sys || is_soft)) || old_win(names[i])) continue;   /* the hives of Windows.old are in registry-offline.csv */
     hive h; memset(&h, 0, sizeof h); if (!hive_load(names[i], &h)) { bad++; continue; } uint32_t root = r32(h.d + 0x24), k;
     if (is_sys) { sys++; uint32_t cur = 1; k = hfind(&h, root, "Select"); if (k != 0xFFFFFFFFu) hvalues(&h, k, sel_val, &cur); if (!cur || cur > 9) cur = 1;
       k = hfind(&h, root, "MountedDevices"); int from = NMD; if (k != 0xFFFFFFFFu) { char nm[40], ts[48]; key_info(&h, k, nm, sizeof nm, ts, sizeof ts); hvalues(&h, k, md_val, NULL); for (int j = from; j < NMD; j++) { const char *l = md_letter(&MD[j]); dh_row(MD[j].letter[0] ? "drive letter given by Windows" : "volume known to Windows", "", l, MD[j].dev, "", "", "", "", "", "", "", MD[j].guid, "SYSTEM: MountedDevices"); } }

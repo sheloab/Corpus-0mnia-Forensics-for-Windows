@@ -40,7 +40,7 @@ You do **not** name any file, folder or system: the collection list is built in.
 | 3 | Incident name (free text, max 120) | `C0F for Windows on 2026-12-17 10:15:30` |
 | 4 | Collector name (free text, max 64) | `anonymous` |
 | 5 | Output folder | `<kit folder>\<hostname>`; `N` lets you type another path |
-| 6 | Containers: also images and volume data (asked only if Docker is found) | `N` (no answer in 2 minutes = `N`) |
+| 6 | Containers: also the container filesystems and volume data (asked only if Docker or Podman is found; images are not saved) | `N` (no answer in 2 minutes = `N`) |
 | 7 | Database forensic data (asked only if a database is found) | `N` (no answer in 2 minutes = `N`) |
 
 4. Type `YES` at the warning screen (`NO`, `X` or Ctrl+C leaves) and wait; a line shows the progress. `errors.csv` lists the likely cause and the fix of every error. The result is **one encrypted archive** next to the kit (password = the real short host
@@ -84,7 +84,8 @@ One folder, one command, own trusted static programs, no dependency on the progr
 
 * catalog-driven collection in order of volatility, per-item time limit, failures and not-collected lists, chain of custody, tools-used list, disk-space estimate before the run
 * RAM image first (WinPmem; question 1 skips it), then live data: processes, modules, injected code, open handles, network (IPv4 and IPv6), SMB sessions and shares, services, scheduled tasks, WMI subscriptions, drives, users, registry values, updates, BitLocker, Defender, installed programs
-* raw copy (through the raw NTFS reader, so locked files work) of registry hives with transaction logs, event logs (all `.evtx` files, original plus parsed CSV), Prefetch, LNK and Jump Lists, SRUM, browser data, WebCache, Windows Search, scheduled tasks, WMI, PowerShell history, and of IIS, SQL Server, MySQL, MariaDB, PostgreSQL, MongoDB, web-application, Docker and Kubernetes files where present
+* the same collection from a mounted disk image or a disk of another computer, without live data: `c0f.exe --image E:`
+* raw copy (through the raw NTFS reader, so locked files work) of registry hives with transaction logs, event logs (all `.evtx` files, original plus parsed CSV), Prefetch, LNK and Jump Lists, SRUM, browser data, WebCache, Windows Search, scheduled tasks, WMI, PowerShell history, and of IIS, SQL Server, MySQL, MariaDB, PostgreSQL, MongoDB, web-application, Docker, Podman and Kubernetes files where present
 * accounts in one table: enabled, disabled or locked, password set and reset, created when and by whom; security products (antivirus, EDR) with version
 * a clock from `YES` to the end, a progress bar with the file C0F works on, and two logs: the evidence log in the archive and a support log without host name, address, users and case, to send when something went wrong
 * parsers, with the raw copy kept beside them: event logs (all `.evtx` files, original plus parsed CSV), Prefetch, offline registry (UserAssist, BAM, ShimCache, Amcache), `$MFT` listing, USN journal, browser password keys

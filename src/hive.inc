@@ -175,30 +175,39 @@ static void hive_find(const char *dir, char (*names)[PM], int *n, int max) {
     else if ((!_wcsicmp(fd.cFileName, L"SYSTEM") || !_wcsicmp(fd.cFileName, L"SOFTWARE") || !_wcsicmp(fd.cFileName, L"NTUSER.DAT") || !_wcsicmp(fd.cFileName, L"Amcache.hve") || !_wcsicmp(fd.cFileName, L"UsrClass.dat")) && *n < max) { snprintf(names[*n], PM, "%s", sub); (*n)++; } } while (FindNextFileW(hh, &fd));
   FindClose(hh);
 }
+/* tables of the previous Windows (Windows.old): made only when there is such a hive */
+static FILE *old_csv(FILE **f, const char *name, const char *head) { if (!*f) { char p[PM]; snprintf(p, sizeof p, "%s\\parsed\\%s", WORK, name); *f = fopen_u(p, L"wb"); if (*f) fputs(head, *f); } return *f; }
+#define H_BAM "sid,path,last_execution_utc\n"
+#define H_SHIM "position,path,last_modified_utc,format\n"
+#define H_AMC "path,sha1,size,link_date,publisher,product,version,name,key_last_write_utc\n"
 static void parse_registry_all(void) {
-  static char names[400][PM]; int n = 0; char rawdir[PM], p[PM]; snprintf(rawdir, sizeof rawdir, "%s\\raw\\files", WORK); hive_find(rawdir, names, &n, 400);
+  static char names[1000][PM]; int n = 0; char rawdir[PM], p[PM]; snprintf(rawdir, sizeof rawdir, "%s\\raw\\files", WORK); hive_find(rawdir, names, &n, 1000); FILE *ob = NULL, *os = NULL, *oa = NULL; int prev = 0;
   if (!n) { item("PARSE-REG", "registry hives parsed to CSV", "NOT_FOUND", "no hive copy to parse"); return; }
   if (no_space("PARSE-REG", "registry hives parsed to CSV (key subtrees, UserAssist, BAM, ShimCache, Amcache)", 0)) return;
   snprintf(p, sizeof p, "%s\\parsed", WORK); dir_make(p);
   snprintf(p, sizeof p, "%s\\parsed\\registry-offline.csv", WORK); FILE *fo = fopen_u(p, L"wb"); snprintf(p, sizeof p, "%s\\parsed\\userassist.csv", WORK); FILE *fu = fopen_u(p, L"wb");
   snprintf(p, sizeof p, "%s\\parsed\\bam.csv", WORK); FILE *fb = fopen_u(p, L"wb"); snprintf(p, sizeof p, "%s\\parsed\\shimcache.csv", WORK); FILE *fs = fopen_u(p, L"wb"); snprintf(p, sizeof p, "%s\\parsed\\amcache.csv", WORK); FILE *fa = fopen_u(p, L"wb");
   if (!fo || !fu || !fb || !fs || !fa) { item("PARSE-REG", "registry hives parsed to CSV", "FAILED", "cannot write"); return; }
-  fprintf(fo, "hive,key,key_last_write_utc,value_name,type,data\n"); fprintf(fu, "source,guid,name,run_count,focus_count,focus_ms,last_run_utc\n"); fprintf(fb, "sid,path,last_execution_utc\n"); fprintf(fs, "position,path,last_modified_utc,format\n");
-  fprintf(fa, "path,sha1,size,link_date,publisher,product,version,name,key_last_write_utc\n"); int hives = 0, bad = 0, replayed = 0; uint64_t rows = 0;
-  for (int i = 0; i < n && !STOP; i++) { hive h; memset(&h, 0, sizeof h); if (!hive_load(names[i], &h)) { bad++; continue; } hives++; replayed += h.replayed; char lab[200]; { static char lo[100000]; hive_name_of(long_orig(names[i], lo, sizeof lo) ? lo : names[i], lab, sizeof lab); } const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i];
+  fprintf(fo, "hive,key,key_last_write_utc,value_name,type,data\n"); fprintf(fu, "source,guid,name,run_count,focus_count,focus_ms,last_run_utc\n"); fputs(H_BAM, fb); fputs(H_SHIM, fs);
+  fputs(H_AMC, fa); int hives = 0, bad = 0, replayed = 0; uint64_t rows = 0;
+  for (int i = 0; i < n && !STOP; i++) { hive h; memset(&h, 0, sizeof h); if (!hive_load(names[i], &h)) { bad++; continue; } hives++; replayed += h.replayed; char lab[220]; int ow = old_win(names[i]); { static char lo[100000]; snprintf(lab, sizeof lab, "%s", ow ? "Windows.old " : ""); prev += ow; hive_name_of(long_orig(names[i], lo, sizeof lo) ? lo : names[i], lab + strlen(lab), 200); } const char *bn = strrchr(names[i], '\\'); bn = bn ? bn + 1 : names[i];
     uint32_t root = r32(h.d + 0x24);
     if (!_stricmp(bn, "SYSTEM")) { uint32_t curset = 1; { uint32_t sel = hfind(&h, root, "Select"); if (sel != 0xFFFFFFFFu) hvalues(&h, sel, sel_val, &curset); } char cs[32]; snprintf(cs, sizeof cs, "ControlSet%03u", (unsigned)(curset > 0 && curset < 10 ? curset : 1));
       for (size_t t = 0; t < sizeof T_SYSTEM / sizeof T_SYSTEM[0]; t++) { char full[300]; const char *tp = T_SYSTEM[t].path; if (!strncmp(tp, "CCS\\", 4)) snprintf(full, sizeof full, "%s\\%s", cs, tp + 4); else snprintf(full, sizeof full, "%s", tp); rows += dump_path(&h, root, fo, lab, full, T_SYSTEM[t].depth); }
-      { char bp[200]; snprintf(bp, sizeof bp, "%s\\Services\\bam\\State\\UserSettings", cs); uint32_t k = hfind(&h, root, bp); if (k == 0xFFFFFFFFu) { snprintf(bp, sizeof bp, "%s\\Services\\bam\\UserSettings", cs); k = hfind(&h, root, bp); } if (k != 0xFFFFFFFFu) { bamg g; g.f = fb; hsubs(&h, k, bam_sid_cb, &g); } }
-      { char sp[200]; snprintf(sp, sizeof sp, "%s\\Control\\Session Manager\\AppCompatCache", cs); uint32_t k = hfind(&h, root, sp); if (k != 0xFFFFFFFFu) { shimctx s; s.f = fs; s.n = 0; hvalues(&h, k, shim_val, &s); } } }
+      { char bp[200]; snprintf(bp, sizeof bp, "%s\\Services\\bam\\State\\UserSettings", cs); uint32_t k = hfind(&h, root, bp); if (k == 0xFFFFFFFFu) { snprintf(bp, sizeof bp, "%s\\Services\\bam\\UserSettings", cs); k = hfind(&h, root, bp); } if (k != 0xFFFFFFFFu) { bamg g; g.f = ow ? old_csv(&ob, "bam-windows-old.csv", H_BAM) : fb; if (g.f) hsubs(&h, k, bam_sid_cb, &g); } }
+      { char sp[200]; snprintf(sp, sizeof sp, "%s\\Control\\Session Manager\\AppCompatCache", cs); uint32_t k = hfind(&h, root, sp); if (k != 0xFFFFFFFFu) { shimctx s; s.f = ow ? old_csv(&os, "shimcache-windows-old.csv", H_SHIM) : fs; s.n = 0; if (s.f) hvalues(&h, k, shim_val, &s); } } }
     else if (!_stricmp(bn, "SOFTWARE")) { for (size_t t = 0; t < sizeof T_SOFTWARE / sizeof T_SOFTWARE[0]; t++) rows += dump_path(&h, root, fo, lab, T_SOFTWARE[t].path, T_SOFTWARE[t].depth); }
     else if (!_stricmp(bn, "NTUSER.DAT")) { for (size_t t = 0; t < sizeof T_USER / sizeof T_USER[0]; t++) rows += dump_path(&h, root, fo, lab, T_USER[t].path, T_USER[t].depth);
       uint32_t k = hfind(&h, root, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\UserAssist"); if (k != 0xFFFFFFFFu) { uag g; g.f = fu; g.src = lab; g.h = &h; hsubs(&h, k, ua_guid_cb, &g); } }
     else if (!_stricmp(bn, "Amcache.hve")) { rows += dump_path(&h, root, fo, lab, "Root\\InventoryDriverBinary", 1) + dump_path(&h, root, fo, lab, "Root\\Programs", 1) + dump_path(&h, root, fo, lab, "Root\\InventoryApplication", 1);
-      uint32_t k = hfind(&h, root, "Root\\InventoryApplicationFile"); if (k != 0xFFFFFFFFu) { amctx a; a.f = fa; hsubs(&h, k, am_cb, &a); } }
+      uint32_t k = hfind(&h, root, "Root\\InventoryApplicationFile"); if (k != 0xFFFFFFFFu) { amctx a; a.f = ow ? old_csv(&oa, "amcache-windows-old.csv", H_AMC) : fa; if (a.f) hsubs(&h, k, am_cb, &a); } }
     free(h.d); }
   fclose(fo); fclose(fu); fclose(fb); fclose(fs); fclose(fa);
-  char d[260]; snprintf(d, sizeof d, "%d hives read (%d not readable), registry-offline.csv %llu values; userassist.csv, bam.csv, shimcache.csv, amcache.csv; transaction log entries applied: %d (raw hive + logs are in the archive)", hives, bad, (unsigned long long)rows, replayed);
+  if (ob) fclose(ob);
+  if (os) fclose(os);
+  if (oa) fclose(oa);
+  char d[420]; snprintf(d, sizeof d, "%d hives read (%d not readable), registry-offline.csv %llu values; userassist.csv, bam.csv, shimcache.csv, amcache.csv; transaction log entries applied: %d (raw hive + logs are in the archive)", hives, bad, (unsigned long long)rows, replayed);
+  if (prev) { size_t L = strlen(d); snprintf(d + L, sizeof d - L, "; %d hives of the previous Windows: hive column \"Windows.old ...\" and the files *-windows-old.csv", prev); }
   item("PARSE-REG", "registry hives parsed to CSV (key subtrees, UserAssist, BAM, ShimCache, Amcache)", hives ? (bad ? "PARTIAL" : "OK") : "FAILED", d);
 }
 #pragma GCC diagnostic pop

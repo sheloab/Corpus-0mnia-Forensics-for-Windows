@@ -111,7 +111,7 @@ static int now_get(char *p, size_t n, uint64_t *size, uint64_t *done) {
       if (PROG->seq != a) continue;
       if (!t[0]) break;
       snprintf(p, n, "%s", t); *size = z == (uint64_t)-1 ? 0 : z; *done = z == (uint64_t)-1 ? (uint64_t)-1 : d; return 1; } }
-  if (NOWF[0]) { snprintf(p, n, "%s", NOWF); *size = NOW_SZ; return 1; }
+  if (NOWF[0]) { snprintf(p, n, "%s", NOWF); *size = NOW_SZ; *done = NOW_SZ ? NOW_POS : (uint64_t)-1; return 1; }
   if (WATCH[0] && WATCH_READ) { snprintf(p, n, "%s", WATCH); return 1; }
   if (WATCH[0] && !WATCH_LIST) { snprintf(p, n, "%s", WATCH); *done = file_size_u(WATCH); *size = WATCH_TOTAL; return 1; }
   return 0; }
@@ -126,6 +126,7 @@ static void progress_text(char *l1, size_t n1, char *l2, size_t n2) {
     if (z > WATCH_TOTAL) z = WATCH_TOTAL;
     pct = WATCH_TOTAL ? (int)(z * 100 / WATCH_TOTAL) : -1; human(z, b, sizeof b); human(WATCH_TOTAL, t, sizeof t); if (pct >= 0) snprintf(what, sizeof what, "%s of %s %d%%", b, t, pct); }
   else if (WATCH[0]) { char b[32], t[32]; uint64_t z = file_size_u(WATCH); human(z, b, sizeof b); human(WATCH_TOTAL, t, sizeof t); if (WATCH_TOTAL) { pct = (int)(z >= WATCH_TOTAL ? 100 : z * 100 / WATCH_TOTAL); snprintf(what, sizeof what, "%s of %s %d%%", b, t, pct); } else snprintf(what, sizeof what, "%s written", b); }
+  else if (!SG_TOTAL && have && NOWF[0] && sz && dn != (uint64_t)-1) { char b[32], t[32]; human(dn, b, sizeof b); human(sz, t, sizeof t); pct = (int)(dn >= sz ? 100 : dn * 100 / sz); snprintf(what, sizeof what, "%s of %s %d%%", b, t, pct); }   /* one large file, for example the finished archive */
   else if (SG_TOTAL) { pct = SG_DONE * 100 / SG_TOTAL; snprintf(what, sizeof what, "%d/%d items %d%%", SG_DONE, SG_TOTAL, pct > 100 ? 100 : pct); if (N_FAIL) { size_t l = strlen(what); snprintf(what + l, sizeof what - l, ", %d failed", N_FAIL); } }
   if (STG >= 0) { bar10(pct, bar); hms64(up - RUN_T0, tot, sizeof tot); snprintf(l1, n1, "%s %d/%d %s%s%s | step %s | total %s", bar, STG + 1, SG_N, SG_NAME[STG], what[0] ? " | " : "", what, st, tot); }
   else snprintf(l1, n1, "%s ... %s%s%s", STEP, st, what[0] ? ", " : "", what);     /* before YES there is no stage and no total */
@@ -218,11 +219,11 @@ static const why_t WHY[] = {
 static const why_t *why(const char *e) { for (size_t i = 0; i < sizeof WHY / sizeof WHY[0]; i++) if (strstr(e, WHY[i].pat)) return &WHY[i]; return NULL; }
 /* what an item asks Windows for, when it does not start a helper program */
 static const char *const ITEM_IN[][2] = {
-  { "LIVE-SYS", "Windows: computer name, version, memory, uptime" }, { "LIVE-SEC", "running programs, file system filter drivers, version information of their files" }, { "LIVE-PROC", "Windows: process list (toolhelp), image path, account, command line" }, { "LIVE-NET", "Windows: GetExtendedTcpTable, GetExtendedUdpTable" }, { "LIVE-AUDIT", "Windows: AuditQuerySystemPolicy" },
-  { "LIVE-SMB", "Windows: NetServerGetInfo, NetShareEnum, NetSessionEnum, NetFileEnum" }, { "LIVE-MOD", "Windows: loader data of every process" }, { "LIVE-NET2", "Windows: adapters, ARP and route tables, DNS cache, shares, logon sessions" }, { "LIVE-SVC", "Windows: service control manager" }, { "LIVE-DRV", "Windows: volume and disk properties" },
-  { "LIVE-ACC", "Windows: NetUserEnum, NetLocalGroupEnum" }, { "LIVE-REG", "live registry" }, { "LIVE-PROG", "live registry: Uninstall keys" }, { "LIVE-TASK", "Task Scheduler (COM)" }, { "LIVE-WMI", "WMI: ROOT\\subscription" }, { "LIVE-FIX", "WMI: Win32_QuickFixEngineering" }, { "LIVE-BDE", "WMI: Win32_EncryptableVolume" },
+  { "IMG-FACTS", "the SYSTEM and SOFTWARE hives on the examined drive" }, { "LIVE-SYS", "Windows: computer name, version, memory, uptime" }, { "LIVE-SEC", "running programs, file system filter drivers, version information of their files" }, { "LIVE-PROC", "Windows: process list (toolhelp), image path, account, command line" }, { "LIVE-NET", "Windows: GetExtendedTcpTable, GetExtendedUdpTable" }, { "LIVE-AUDIT", "Windows: AuditQuerySystemPolicy" },
+  { "LIVE-SMB", "Windows: NetServerGetInfo, NetShareEnum, NetSessionEnum, NetFileEnum" }, { "LIVE-MOD", "Windows: loader data of every process" }, { "LIVE-NET2", "Windows: adapters, ARP and route tables, shares, logon sessions; WMI: MSFT_DNSClientCache" }, { "LIVE-SVC", "Windows: service control manager" }, { "LIVE-DRV", "Windows: volume and disk properties" },
+  { "LIVE-ACC", "Windows: NetUserEnum, NetLocalGroupEnum" }, { "LIVE-REG", "live registry" }, { "LIVE-PROG", "live registry: Uninstall keys" }, { "LIVE-TASK", "Task Scheduler (COM)" }, { "LIVE-WMI", "WMI: ROOT\\subscription" }, { "LIVE-FIX", "WMI: Win32_QuickFixEngineering" }, { "LIVE-BDE", "WMI: Win32_EncryptableVolume" }, { "LIVE-HW", "WMI: Win32_ComputerSystem, Win32_BIOS, Win32_Processor and others" }, { "LIVE-VOL", "WMI: MSFT_Volume, MSFT_PhysicalDisk" },
   { "LIVE-DEF", "WMI: Defender classes, SecurityCenter2" }, { "LIVE-RP", "WMI: SystemRestore, Win32_ShadowCopy" }, { "PARSE-EVTX", "the copied .evtx files in raw\\files" }, { "PARSE-PF", "the copied .pf files in raw\\files" }, { "PARSE-REG", "the copied registry hives in raw\\files" }, { "PARSE-DRV", "the copied registry hives and event logs" },
-  { "PARSE-BKEYS", "the copied Local State files" }, { "PARSE-RECYCLE", "the copied $I files in raw\\files" }, { "PARSE-SIGN", "the programs named in the live data" }, { "PARSE-UFILES", "the folders Desktop, Downloads, Documents, Temp and Public" }, { "PARSE-ACC", "live\\accounts.csv, the copied SAM hive and Security log" }, { "PARSE-ANTIFOR", "the parsed tables" }, { "REPORT-HTML", "report-viewer.html of the kit" } };
+  { "PARSE-BKEYS", "the copied Local State files" }, { "PARSE-RECYCLE", "the copied $I files in raw\\files" }, { "PARSE-SIGN", "the programs named in the live data" }, { "PARSE-UFILES", "the folders Desktop, Downloads, Documents, Temp and Public, also when they were moved" }, { "PARSE-ACC", "live\\accounts.csv, the copied SAM hive and Security log" }, { "PARSE-ANTIFOR", "the parsed tables" }, { "REPORT-HTML", "report-viewer.html of the kit" } };
 static const char *item_in(const char *id) { if (CTX_IN[0]) return CTX_IN; for (size_t i = 0; i < sizeof ITEM_IN / sizeof ITEM_IN[0]; i++) if (!strcmp(ITEM_IN[i][0], id)) return ITEM_IN[i][1]; return "see the START line before this one"; }
 /* errors.csv: one row per error, with the code, the likely cause and the fix. Both logs get the same as a block. */
 static FILE *ERRS; static int N_ERRS; static void sec_names(char *o, size_t n, int with_ver);

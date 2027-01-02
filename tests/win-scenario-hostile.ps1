@@ -3,6 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File win-scenario-hostile.ps1 -Kit C:\kit\C0F-KIT
 # Everything planted is removed again at the end. Prints PASS/FAIL per check; exit code = number of FAIL lines.
 param([string]$Kit = 'C:\kit\C0F-KIT', [string]$Out = 'C:\wscn-hostile')
+if (-not (Test-Path (Join-Path $Kit 'c0f.exe'))) { "FAIL no kit: $Kit\c0f.exe not found"; 'RESULT: 1 failure(s)'; exit 1 }
 $ErrorActionPreference = 'Continue'; $script:fails = 0
 function T($name, $ok, $info = '') { if ($ok) { "PASS $name" } else { "FAIL $name  $info"; $script:fails++ } }
 $sd = 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp'
@@ -30,7 +31,8 @@ function Wipe($d) {   # only ever deletes below C:\wscn-*; passes the path as ON
   if (Test-Path -LiteralPath $d) { & cmd.exe /c rmdir /s /q ("\\?\" + $d) 2>$null | Out-Null } }
 Wipe $Out
 $t = Get-Date
-$o = (& "$Kit\c0f.exe" --yes --no-ram --no-archive --max-file-mb 200 --out $Out 2>&1 | Out-String); $rc = $LASTEXITCODE
+New-Item -ItemType Directory $Out -Force | Out-Null; $cf = "$Out-answers.conf"; Set-Content -LiteralPath $cf -Encoding ASCII -Value 'memdump=N', 'archive=N', 'max_file_mb=200', "output_folder=$Out"
+$o = (& "$Kit\c0f.exe" --unattended $cf 2>&1 | Out-String); $rc = $LASTEXITCODE; Remove-Item $cf -Force -EA SilentlyContinue
 "c0f.exe finished in {0:N1} min, exit {1}" -f ((Get-Date) - $t).TotalMinutes, $rc
 T 'run finishes: exit 0 or 1 (no crash, no hang)' ($rc -le 1) "exit $rc"
 "--- c0f.exe output (last 25 lines) ---"; ($o -split "`n" | Select -Last 25) | % { $_.TrimEnd() }
@@ -48,15 +50,19 @@ $dstDiag = Join-Path $r 'raw\files\C\ProgramData\Microsoft\Windows\Start Menu\Pr
 "--- deepest directory under it (length / tail) ---"; $dd = cmd.exe /c dir /s /b /ad ("\\?\" + $dstDiag) 2>&1 | Sort-Object Length -Descending | Select -First 1; if ($dd) { "{0}  ...{1}" -f $dd.Length, $dd.Substring([Math]::Max(0, $dd.Length - 70)) } else { 'none' }
 $dst = Join-Path $r 'raw\files\C\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp'
 $hc = @{}; Import-Csv "$r\hashes.csv" | % { $hc[$_.file] = $_ }
+# very long paths are stored by design as raw\files\C\_long\<id>\<name>; long-paths.csv has the original path
+$lp = @{}; $lc = "$r\raw\files\C\_long\long-paths.csv"; if (Test-Path $lc) { Import-Csv $lc | % { $v = @($_.psobject.Properties | % { [string]$_.Value }); $o1 = $v | ? { $_ -match '^([A-Za-z]:)?\\?ProgramData\\' } | Select -First 1; $s1 = $v | ? { $_ -match '_long\\' } | Select -First 1; if ($o1 -and $s1) { $lp[($o1 -replace '^[A-Za-z]:', '').TrimStart('\')] = $s1.Substring($s1.IndexOf('_long\')) } } }; "long paths stored: $($lp.Count)"
 $ok = 0; $bad = @()
 $defHit = $false; try { $defHit = [bool](Get-MpThreatDetection -EA Stop | ? { ($_.Resources -join ' ') -like '*rtl-*' }) } catch { }
 foreach ($n in $want.Keys) {
   if ($n -like 'rtl-*' -and $defHit) { "NOTE '$n' (right-to-left override .exe name) was flagged and quarantined by Windows Defender on this machine: not counted"; continue }
   $sn = $n; if ($n.EndsWith('.') -or $n.EndsWith(' ')) { $sn = $n + '_' } elseif ($n -match '^(con|prn|aux|nul)(\..*)?$') { $sn = $n -replace '^(con|prn|aux|nul)', '$1_' }   # device names: underscore after the base   # by design: a name ending in a dot or space is stored with an underscore added
   $f = "\\?\$dst\$sn"
+  $lr = $lp["ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\$n"]; if ($lr) { $f = "\\?\$r\raw\files\C\$lr" }
   if (-not [IO.File]::Exists($f)) { $bad += "missing: $n"; continue }
   $txt = [IO.File]::ReadAllText($f); if ($txt -ne $want[$n]) { $bad += "content differs: $n"; continue }
   $rel = ('raw\files\C\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\' + $sn)
+  if ($lr) { $rel = "raw\files\C\$lr" }
   $row = $hc[$rel]; if (-not $row) { $bad += "not in hashes.csv: $n"; continue }
   $h = (New-Object Security.Cryptography.SHA256Managed).ComputeHash([IO.File]::ReadAllBytes($f)); $hx = ($h | % { $_.ToString('x2') }) -join ''
   if ($row.sha256 -ne $hx) { $bad += "hash differs: $n"; continue }
@@ -65,6 +71,7 @@ T "all $($want.Count) planted named files copied with identical content and a co
 $rf = "\\?\$dst\random-3mb.bin"; $sh = New-Object Security.Cryptography.SHA256Managed; $hx0 = ($sh.ComputeHash($rnd) | % { $_.ToString('x2') }) -join ''
 T 'random 3 MB file identical' ([IO.File]::Exists($rf) -and ((($sh.ComputeHash([IO.File]::ReadAllBytes($rf)) | % { $_.ToString('x2') }) -join '') -eq $hx0))
 $dl = $null; try { $dl = [IO.Directory]::EnumerateFiles("\\?\$dst", 'deep-leaf.txt', [IO.SearchOption]::AllDirectories) | Select -First 1 } catch { }
+if (-not $dl) { $k = $lp.Keys | ? { $_ -like '*\deep-leaf.txt' } | Select -First 1; if ($k) { $c1 = "\\?\$r\raw\files\C\$($lp[$k])"; if ([IO.File]::Exists($c1)) { $dl = $c1 } } }
 T 'file below a path longer than 260 characters was copied' ([bool]$dl) "path length was $deepLen"
 if ($dl) { $dr = $dl.Substring(4 + $r.Length + 1).Replace('/', '\'); $drow = $hc[$dr]; T 'that deep file has a correct hashes.csv row' ([bool]$drow -and $drow.sha256 -eq ((($sh.ComputeHash([IO.File]::ReadAllBytes($dl)) | % { $_.ToString('x2') }) -join ''))) $dr }
 $lk = "\\?\$dst\locked-exclusive.txt"; T 'file held open exclusively was still copied (raw NTFS read)' ([IO.File]::Exists($lk) -and [IO.File]::ReadAllText($lk) -eq 'locked content')

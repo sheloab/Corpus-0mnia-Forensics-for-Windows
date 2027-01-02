@@ -101,8 +101,17 @@ static void dbf_mssql_reg(void) {
     for (int j = 0; j < 12; j++) { char a[16]; snprintf(a, sizeof a, "SQLArg%d", j); if (!reg_str(sub, a, v, sizeof v) || v[0] != '-') continue; if (v[1] == 'd' || v[1] == 'l') dbr_parent(v + 2, 'S', 1, "SQL Server start parameters"); else if (v[1] == 'e') dbr_parent(v + 2, 'L', 0, "SQL Server start parameters"); } }
   RegCloseKey(k); }
 /* look at the folders of the fixed drives: files that only a database has */
+static int own_drive(int d);                                          /* drives.inc: 1 = an external disk that holds the kit or the output of C0F */
 static int db_kind(char k) { for (int i = 0; i < NDBR; i++) if (DBR[i].kind == k) return 1; return 0; }
 static int PB_DIRS, PB_CUT; static DWORD PB_T0;
+/* the same walk notes a few small files that an intruder can leave anywhere: T = settings of file transfer tools, N = results of network scanners, P = PowerShell transcripts */
+typedef struct { char *p; char kind; } anyf; static anyf *ANYF; static int NANYF, CANYF;
+static void any_note(const char *dir, const wchar_t *n) {
+  static const struct { char k; const wchar_t *pat; } m[] = { { 'T', L"WinSCP.ini" }, { 'T', L"rclone.conf" }, { 'T', L".rclone.conf" }, { 'N', L"netscan.xml" }, { 'N', L"advanced_ip_scanner_*.bin" }, { 'N', L"advanced_port_scanner_*.bin" }, { 'P', L"PowerShell_transcript*" } };
+  wchar_t c = (wchar_t)towlower(n[0]); if (!c || !wcschr(L"wr.nap", c)) return;
+  for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) if (glob_ci(m[i].pat, n)) { char nm[800], p[2 * PM]; w2u(n, nm, sizeof nm); snprintf(p, sizeof p, "%s%s%s", dir, dir[strlen(dir) - 1] == '\\' ? "" : "\\", nm); if (strlen(p) >= PM || NANYF >= 20000) return;
+      if (NANYF == CANYF) { int nc = CANYF ? CANYF * 2 : 64; anyf *t = (anyf *)realloc(ANYF, (size_t)nc * sizeof *t); if (!t) return; ANYF = t; CANYF = nc; }
+      ANYF[NANYF].p = _strdup(p); ANYF[NANYF].kind = m[i].k; if (ANYF[NANYF].p) NANYF++; return; } }
 static void db_probe(const char *dir, int depth) {
   if (PB_CUT) return;
   if (++PB_DIRS > 300000 || GetTickCount() - PB_T0 > 120000u) { PB_CUT = 1; return; }
@@ -115,6 +124,7 @@ static void db_probe(const char *dir, int depth) {
       if (!_wcsicmp(n, L"node_modules") || !_wcsicmp(n, L"windowsfilter")) continue;
       if (ns == cs) { cs = cs ? cs * 2 : 32; char **t = (char **)realloc(subs, (size_t)cs * sizeof *t); if (!t) break; subs = t; }
       char nm[PM], sp[PM * 2]; w2u(n, nm, sizeof nm); snprintf(sp, sizeof sp, "%s%s%s", dir, dl == 3 ? "" : "\\", nm); if (strlen(sp) < PM) subs[ns++] = _strdup(sp); continue; }
+    any_note(dir, n);
     if (!_wcsicmp(n, L"ibdata1")) ib = 1; else if (!_wcsicmp(n, L"PG_VERSION")) pv = 1; else if (!_wcsicmp(n, L"WiredTiger")) wt = 1; else if (!_wcsicmp(n, L"items.csv")) run1 = 1; else if (!_wcsicmp(n, L"c0f-run.log")) run2 = 1;
     else if (glob_ci(L"*.mdf", n) || glob_ci(L"*.ndf", n) || glob_ci(L"*.ldf", n)) ms = 1;
     else if (glob_ci(L"spfile*.ora", n) || glob_ci(L"init*.ora", n)) { char pn[PM], pf[2 * PM]; w2u(n, pn, sizeof pn); snprintf(pf, sizeof pf, "%s\\%s", dir, pn); if (strlen(pf) < PM) ora_strings(pf); if (n[0] == L's' || n[0] == L'S') ora = 1; }   /* the parameter file names the control file, archive, audit and trace folders */
@@ -132,10 +142,9 @@ static void db_probe_one(const char *dir, int depth, char *cut, size_t n) {
   if (PB_CUT) { size_t k = strlen(cut); if (k + strlen(dir) + 3 < n) snprintf(cut + k, n - k, "%s%s", k ? ", " : "", dir); } }
 static void db_discover(void) {
   if (NDBR) return;
-  say("Looking for databases on every fixed drive (services, registry, configuration files, folders) ...");
-  dbf_services(); dbf_oracle_reg(); dbf_mssql_reg(); char cut[1024] = "";
+  char cut[1024] = ""; if (IMG) say("Looking for databases on drive %s ...", DRV); else { say("Looking for databases on every fixed drive (services, registry, configuration files, folders) ..."); dbf_services(); dbf_oracle_reg(); dbf_mssql_reg(); }
   for (char *t = strtok(DB_FOLDERS, ";"); t; t = strtok(NULL, ";")) { while (*t == ' ') t++; size_t l = strlen(t); while (l && (t[l - 1] == ' ' || (t[l - 1] == '\\' && l > 3))) t[--l] = 0; if (!*t) continue; if (!is_dir_u(t)) { say("conf: db_folders: folder not found: %s", t); continue; } db_probe_one(t, 30, cut, sizeof cut); dbr_add(t, 'O', 1, "answers file (db_folders)"); dbr_add(t, 'S', 1, "answers file (db_folders)"); }
-  DWORD m = GetLogicalDrives(); for (int d = 0; d < 26; d++) { if (!(m & (1u << d))) continue; char r[4] = { (char)('A' + d), ':', '\\', 0 }; if (GetDriveTypeA(r) == DRIVE_FIXED) db_probe_one(r, 12, cut, sizeof cut); }
+  DWORD m = GetLogicalDrives(); for (int d = 0; d < 26; d++) { if (!(m & (1u << d))) continue; char r[4] = { (char)('A' + d), ':', '\\', 0 }; if (IMG ? d == toupper((unsigned char)DRV[0]) - 'A' : GetDriveTypeA(r) == DRIVE_FIXED && !own_drive(d)) db_probe_one(r, 12, cut, sizeof cut); }
   if (cut[0]) say("WARNING: the search for databases was not finished on: %s (limit for each drive: 2 minutes or 300000 folders). A database in an unusual folder there may be missing: name its folder in the answers file (db_folders=) and run c0f.exe --unattended.", cut);
   int c[128] = { 0 }; for (int i = 0; i < NDBR; i++) c[(int)DBR[i].kind]++;
   say("Database folders found: SQL Server %d, MySQL/MariaDB %d, PostgreSQL %d, MongoDB %d, Oracle %d", c['S'], c['Y'], c['P'], c['G'], c['O']); }

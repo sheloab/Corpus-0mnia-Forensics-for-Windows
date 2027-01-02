@@ -20,10 +20,12 @@ static char *line_read(FILE *f, char **buf, size_t *cap) {
 static int col_of(char **f, int n, const char *name) { for (int i = 0; i < n; i++) if (!strcmp(f[i], name)) return i; return -1; }
 static void lower(char *s) { for (; *s; s++) if (*s >= 'A' && *s <= 'Z') *s += 32; }
 static int reg_dw(HKEY root, const char *sub, const char *name, DWORD *out) {
+  if (IMG) return img_dw(sub, name, out);
   wchar_t ws[400], wn[100]; u2w(sub, ws, 400); u2w(name, wn, 100); HKEY k; if (RegOpenKeyExW(root, ws, 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) return 0;
   DWORD t = 0, v = 0, n = sizeof v; LONG r = RegQueryValueExW(k, wn, NULL, &t, (BYTE *)&v, &n); RegCloseKey(k); if (r != ERROR_SUCCESS || t != REG_DWORD) return 0; *out = v; return 1;
 }
 static int reg_nvalues(HKEY root, const char *sub) {
+  if (IMG) return img_nvalues(sub);
   wchar_t ws[400]; u2w(sub, ws, 400); HKEY k; if (RegOpenKeyExW(root, ws, 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) return -1;
   DWORD nv = 0; RegQueryInfoKeyW(k, NULL, NULL, NULL, NULL, NULL, NULL, &nv, NULL, NULL, NULL, NULL); RegCloseKey(k); return (int)nv;
 }
@@ -128,6 +130,7 @@ static void an_registry(void) {
   snprintf(d, sizeof d, "%d path exclusion(s), %d process exclusion(s) (Tamper Protection can hide them from this check)", ex < 0 ? 0 : ex, ex2 < 0 ? 0 : ex2); af("Defender exclusions", (ex > 0 || ex2 > 0) ? "FOUND" : "not found", (ex > 0 || ex2 > 0) ? "medium" : "none", (ex > 0 ? ex : 0) + (ex2 > 0 ? ex2 : 0), d);
 }
 static void an_shadow(void) {
+  if (IMG) { af("volume shadow copies", "cannot check", "none", 0, "disk image: open the image with a program that shows its shadow copies"); return; }
   char out[PM], cmd[PM * 2]; DWORD rc = 1; snprintf(out, sizeof out, "%s\\live\\shadow-copies.txt", WORK); snprintf(cmd, sizeof cmd, "vssadmin list shadows"); int r = run(cmd, out, NULL, 60, &rc);
   if (r < 0 || r == 1) { af("volume shadow copies", "cannot check", "none", 0, "vssadmin did not run"); return; }
   FILE *f = fopen_u(out, L"rb"); int cnt = 0; if (f) { char l[512]; while (fgets(l, sizeof l, f)) if (strstr(l, "Shadow Copy ID")) cnt++; fclose(f); }

@@ -16,10 +16,10 @@ collector=
 # 5. Output folder. default = <kit folder>\<hostname>
 output_folder=default
 
-# 6. Containers: also collect container filesystems, images and volume data (big and slow). Default N.
-# All container configuration is always collected.
-containers_images=N
-
+# 6. Containers (Docker, Podman): also collect the file system of every container and the volume data (big and slow). Default N.
+# All container configuration and the list, details and history of the images are always collected. The images themselves are not saved.
+# (The old name of this answer, containers_images, still works.)
+containers_data=N
 
 # 7. Database forensic data (redo/undo, tempdb, transaction logs, audit files, main data files, backups). Default N.
 # Live queries (sessions, accounts) need a login: for an unattended run give it in the environment, never in this file:
@@ -35,5 +35,7 @@ archive=Y
 max_file_mb=2048
 # temp_files: N = do not copy the files in the Temp folders (Y copies them, up to 500 MB per file)
 temp_files=Y
+# temp_total_mb: limit for all files of the Temp folders together; programs and scripts first, then the newest files. What does not fit is listed
+temp_total_mb=2048
 keep_work=N
 dry_run=N

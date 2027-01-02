@@ -51,7 +51,7 @@ A dry run verifies the kit, shows the warning screen and the space estimate, and
 
 (The line "NOT the official C0F release key" appears only for a kit signed with a test key; a release shows `VERIFIED`.)
 
-Run for real: the collector checks the kit first, then asks seven questions (memory dump, incident ID, incident name, collector name, output folder, containers if Docker is found, database forensic data if a database is found; Enter takes the default, see STEP-BY-STEP.md), then you type `YES`. For unattended use run `c0f.exe --unattended` with the answers in `c0f.conf` (copy `c0f.conf.template`). Easiest way for a non-expert: double-click `C0F.cmd` in the kit folder.
+Run for real: the collector checks the kit first, then asks seven questions (memory dump, incident ID, incident name, collector name, output folder, containers if Docker or Podman is found, database forensic data if a database is found; Enter takes the default, see STEP-BY-STEP.md), then you type `YES`. For unattended use run `c0f.exe --unattended` with the answers in `c0f.conf` (copy `c0f.conf.template`). Easiest way for a non-expert: double-click `C0F.cmd` in the kit folder.
 
     PS E:\C0F-KIT> .\c0f.exe
 
@@ -100,6 +100,10 @@ Saved browser passwords are shown in full, not masked. Firefox passwords are dec
 - A file that Windows wrote in the last seconds can have no place on the disk yet. C0F then reads its record again for up to 20 seconds (60 seconds for the whole run). `raw\files.log.csv` shows `read again after N s` for a file that was copied this way, and `FAIL` with the reason for a file that still had no place.
 - Anti-forensics indicators and the executed-program analysis are leads, not proof: normal software triggers some of them.
 - The RAM image loads a signed kernel driver for the dump and removes it. Some endpoint-protection products block that; the step then reports `FAILED` and the run continues.
+- Temp folders: programs and scripts are copied first, then the newest files, until the limit for all Temp files together (`temp_total_mb`, default 2 GB). `raw\lists\RAW-TEMP-not-copied.csv` lists what did not fit.
+- The external disk with the C0F kit or output is not searched: its files do not belong to the examined system. An internal disk is always searched.
+- `docker.exe` and `podman.exe` run with administrator rights. Outside `Program Files` they could have been replaced, so C0F starts only a copy of them, and only when the signature is valid.
+- Container images are not saved. Their list, details (digests, settings) and build history are in `live\docker\images` and `live\podman\images`.
 - `parsed\browser-keys.json` holds browser master keys. It is protected by the archive password like everything else; handle it as a secret.
 
 ## 6. Self test

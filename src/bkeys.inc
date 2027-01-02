@@ -57,7 +57,7 @@ static HANDLE user_token(const char *user) {
 static void parse_browser_keys(void) {
   char cur[PM] = ""; DWORD curn = sizeof cur; GetUserNameA(cur, &curn);
   enable_debug_priv();
-  static char names[200][PM]; int n = 0; char rawdir[PM], p[PM]; snprintf(rawdir, sizeof rawdir, "%s\\raw\\files", WORK); ls_find(rawdir, names, &n, 200);
+  static char names[600][PM]; int n = 0; char rawdir[PM], p[PM]; snprintf(rawdir, sizeof rawdir, "%s\\raw\\files", WORK); ls_find(rawdir, names, &n, 600);
   if (!n) { item("PARSE-BKEYS", "browser password keys (Chromium, Windows DPAPI)", "NOT_FOUND", "no Chromium Local State file in the collection"); return; }
   HMODULE m = LoadLibraryA("crypt32.dll"); cud_t cud = m ? (cud_t)(void *)GetProcAddress(m, "CryptUnprotectData") : NULL;
   snprintf(p, sizeof p, "%s\\parsed", WORK); dir_make(p); snprintf(p, sizeof p, "%s\\parsed\\browser-keys.json", WORK); FILE *f = fopen_u(p, L"wb");
@@ -67,7 +67,8 @@ static void parse_browser_keys(void) {
   for (int i = 0; i < n; i++) {
     uint32_t len = 0; unsigned char *b = small_file(names[i], &len); const char *status = "FAILED", *note = ""; char nbuf[200] = ""; unsigned char key[512]; DWORD klen = 0;
     static char orig[100000];   /* the full original path, also when the copy has a shortened path */ const char *r = strstr(names[i], "\\raw\\files\\"); if (long_orig(names[i], orig, sizeof orig)) { } else if (r && r[11] && r[12] == '\\') snprintf(orig, sizeof orig, "%c:%s", r[11], r + 12); else snprintf(orig, sizeof orig, "%s", names[i]);
-    const char *br = strstr(orig, "\\Edge\\") ? "Edge" : strstr(orig, "Brave") ? "Brave" : strstr(orig, "Vivaldi") ? "Vivaldi" : strstr(orig, "Opera") ? "Opera" : "Chrome";
+    const char *br = "Chromium browser"; { static const char *const bm[][2] = { { "\\Microsoft\\Edge", "Edge" }, { "Brave", "Brave" }, { "Vivaldi", "Vivaldi" }, { "Opera", "Opera" }, { "\\Google\\Chrome", "Chrome" }, { "\\Chromium\\", "Chromium" }, { "Yandex", "Yandex" }, { "360se6", "360" }, { "QQBrowser", "QQ Browser" }, { "CocCoc", "CocCoc" }, { "UCBrowser", "UC Browser" }, { "\\Arc\\", "Arc" }, { "Supermium", "Supermium" }, { "WaveBrowser", "Wave" }, { "PrismaAccess", "Prisma Access" } };
+      for (size_t j = 0; j < sizeof bm / sizeof bm[0]; j++) if (strstr(orig, bm[j][0])) { br = bm[j][1]; break; } }
     if (!b) note = "Local State could not be read";
     else {
       char *k = strstr((char *)b, "\"encrypted_key\""); if (k) k = strchr(k + 15, ':'); if (k) k = strchr(k, '"');

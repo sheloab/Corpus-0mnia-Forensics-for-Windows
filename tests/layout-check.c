@@ -51,3 +51,15 @@ SAME(offsetof(SOCKADDR_IN6, sin6_scope_id), 24);
 _Static_assert(sizeof(STORAGE_PROPERTY_QUERY) == 12 && sizeof(STORAGE_DEVICE_NUMBER) == 12 && offsetof(STORAGE_DEVICE_DESCRIPTOR, RawDeviceProperties) == 36, "storage query layout");
 _Static_assert(offsetof(DISK_GEOMETRY_EX, DiskSize) == 24 && offsetof(DISK_GEOMETRY_EX, Data) == 32, "disk size layout");
 _Static_assert(sizeof(PARTITION_INFORMATION_EX) == 144 && offsetof(DRIVE_LAYOUT_INFORMATION_EX, PartitionEntry) == 48 && offsetof(PARTITION_INFORMATION_EX, PartitionLength) == 16, "partition list layout");
+
+/* live2.inc, live3.inc: session times and adapter addresses */
+#include <wtsapi32.h>
+#include <iphlpapi.h>
+SAME(offsetof(WTSINFOW, ConnectTime), WTSI_TIMES);
+SAME(offsetof(WTSINFOW, DisconnectTime), WTSI_TIMES + 8);
+SAME(offsetof(WTSINFOW, LastInputTime), WTSI_TIMES + 16);
+SAME(offsetof(WTSINFOW, LogonTime), WTSI_TIMES + 24);
+SAME(offsetof(WTSINFOW, CurrentTime), WTSI_TIMES + 32);
+SAME(offsetof(WTS_CLIENT_ADDRESS, Address), 4);
+SAME(sizeof(WTS_CLIENT_ADDRESS), 24);
+SAME(offsetof(struct sockaddr_in, sin_addr), 4);
