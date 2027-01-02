@@ -1,0 +1,55 @@
+name: Problem with C0F (Windows)
+description: Report a bug, collection failure, or unexpected error in C0F for Windows.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **CRITICAL — NEVER ATTACH FORENSIC EVIDENCE**
+        > Do **NOT** attach `.7z` collection archives, RAM images, registry hives, or `C0F Windows ....html` reports. They contain SAM/cached password hashes, browser credentials/cookies, cryptographic keys, and personal user data.
+        > Attach **only** `C0F_<run ID>.support.log` (sanitized: contains no hostnames, IPs, usernames, or passwords). It does name the security products on the host and their versions: read it before you post it.
+
+  - type: input
+    id: version
+    attributes:
+      label: 1. C0F version
+      description: Run `c0f.exe --version` and paste the output.
+      placeholder: "e.g., C0F for Windows 0.4.3"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: 2. Operating system and build
+      description: Include Windows edition, version, build number, and architecture (`winver` or `systeminfo`).
+      placeholder: "e.g., Windows 11 Pro 23H2 (64-bit) / Windows Server 2022"
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: 3. How you started C0F
+      description: Describe how you launched C0F (e.g., double-clicked `C0F.cmd`, elevated `cmd.exe`, external USB drive letter, or `c0f.exe --image E:`).
+      placeholder: 'e.g., Ran C0F.cmd as Administrator from external USB drive D:\C0F-KIT'
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: 4. What you saw (copy the message)
+      description: Paste the exact console error message or unexpected behavior. Remove host names, IP addresses, and user names first; the console shows them.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: support_log
+    attributes:
+      label: 5. Support log
+      description: Drag and drop `C0F_<run ID>.support.log` here. Do not paste it, it is usually too long. Verify that no evidence archive is attached. If C0F did not start, there is no log, so leave this empty.
+    validations:
+      required: false

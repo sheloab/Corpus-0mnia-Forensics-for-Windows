@@ -1,0 +1,57 @@
+{
+ "cmd": [
+  "ssh",
+  "-tt",
+  "Administrator@TEST-PC",
+  "cmd /k cd /d C:\\C0F-KIT"
+ ],
+ "steps": [
+  [
+   "C0F-KIT>\\s*$",
+   "C0F.cmd\r",
+   1.2
+  ],
+  [
+   "memory dump\\? \\[Y/N\\][^\\n]*: $",
+   "\r",
+   1.6
+  ],
+  [
+   "Incident ID [^\\n]*: $",
+   "IR-2027-0001\r",
+   1.2
+  ],
+  [
+   "Incident name[^\\n]*: $",
+   "web shell alert\r",
+   1.0
+  ],
+  [
+   "Collector name[^\\n]*: $",
+   "J. Analyst\r",
+   1.0
+  ],
+  [
+   "output folder\\? \\[Y/N\\][^\\n]*: $",
+   "\r",
+   1.4
+  ],
+  [
+   "volume data\\? \\[Y/N\\][^\\n]*: $",
+   "\r",
+   1.2
+  ],
+  [
+   "forensic data\\? \\[Y/N\\][^\\n]*: $",
+   "\r",
+   1.2
+  ],
+  [
+   "[Tt]ype YES[^\\n]*: ?$",
+   "YES\r",
+   2.5
+  ]
+ ],
+ "end": "Press any key to close",
+ "max": 7200
+}

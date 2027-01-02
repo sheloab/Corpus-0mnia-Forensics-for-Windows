@@ -1,92 +1,94 @@
-# C0F for Windows 0.4.3 - release notes
+# Corpus-0mnia Forensics (C0F) for Windows
 
-The live-response collector `c0f.exe` 0.4.3 with `C0F.cmd`, the report viewer and the raw NTFS copier `c0f-ntfs` 0.2.6, in one
-signed kit. Runs on 32-bit and 64-bit Windows. Update to 0.4.2.
+**Zero trust in the host—full integrity for the evidence.**
 
-## Quick start
+**C0F 0.4.3** is a feature and stability update to the portable Windows live-response collector (updating v0.4.2), bundling `c0f.exe` 0.4.3, `C0F.cmd`, the report viewer, and the raw NTFS copier `c0f-ntfs` 0.2.6 into one signed kit for 32-bit and 64-bit Windows. It introduces offline disk image collection (`--image`), `Windows.old` forensic separation, Podman support, expanded live system data, and WMI DNS cache recovery on modern Windows.
 
-1. Download `C0F-WIN-0.4.3.zip`, `RELEASE-SHA256SUMS.txt`, `RELEASE-SHA256SUMS.txt.minisig` into one folder on your workstation.
-2. Verify with the official key:
+*Looking for the Linux collector? See [C0F-Linux](https://github.com/sheloab/Corpus-0mnia-Forensics).*
 
-       minisign -Vm RELEASE-SHA256SUMS.txt -P RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p
-       certutil -hashfile C0F-WIN-0.4.3.zip SHA256
+## Quick Start
 
-   The second command must show the same value as `RELEASE-SHA256SUMS.txt`.
+1. **Download** `C0F-WIN-0.4.3.zip`, `RELEASE-SHA256SUMS.txt`, and `RELEASE-SHA256SUMS.txt.minisig` into a single directory on your forensic workstation.
+2. **Verify** the release signature and archive hash using the official public key:
 
-3. Unzip, copy the whole `C0F-KIT` folder to an external disk and connect it to the target. Do not log users off: their browser
-   data opens only while they are logged on.
-4. On the target: double-click `C0F.cmd`, accept the Administrator question, answer the questions (Enter = default) and type `YES`.
-5. Copy the output folder to your workstation, check the hash, extract the `.7z` with 7-Zip into a short folder such as `C:\x`
-   (password: the short host name) and open the `C0F Windows ....html` report in a browser.
+   ```
+   minisign -Vm RELEASE-SHA256SUMS.txt -P RWTFlf0U9/S2PXk4OI50uQVSJDMd8eMj4fzXLKRv9IpU8ux5DvRQpr5p
+   certutil -hashfile C0F-WIN-0.4.3.zip SHA256
+   ```
 
-Every step with the expected screen: `docs/STEP-BY-STEP.md`.
+   Confirm that the output of `certutil` matches the hash listed in `RELEASE-SHA256SUMS.txt`.
+3. **Stage the kit:** Unzip the archive, copy the entire `C0F-KIT` folder to an external drive, and connect it to the target host. **Do not log users off**—browser passwords and cookies can only be decrypted while their users remain logged on.
+4. **Acquire evidence:** On the target machine, double-click `C0F.cmd`, approve the UAC Administrator prompt, follow the interactive questions (`Enter` accepts defaults), and confirm with `YES`.
+5. **Review the report:** Copy the output folder back to your workstation, verify its SHA-256 hash, extract the `.7z` archive with 7-Zip into a short path such as `C:\x` (password: **the target's short hostname**), and open `C0F Windows ....html` in your browser.
 
-## Files
+> [!NOTE]
+> For the expected console output at every stage, see `docs/STEP-BY-STEP.md`.
 
-| File | Content |
+## Release Files
+
+| File | Description |
 |---|---|
-| `C0F-WIN-0.4.3.zip` | the kit: `c0f.exe`, `C0F.cmd`, `report-viewer.html`, `bin/`, guides, its own `SHA256SUMS` + `.minisig` |
-| `RELEASE-SHA256SUMS.txt` + `.minisig` | SHA-256 of the release files, signed with the official release key |
-| `c0f-minisign.pub`, `VERIFY.md` | official public key and the verification steps |
+| `C0F-WIN-0.4.3.zip` | Complete portable kit: `c0f.exe`, `C0F.cmd`, `report-viewer.html`, `bin/`, guides, and internal `SHA256SUMS` + `.minisig` |
+| `RELEASE-SHA256SUMS.txt` + `.minisig` | SHA-256 checksum manifest signed with the official release key |
+| `c0f-minisign.pub`, `VERIFY.md` | Official C0F release public key and step-by-step verification instructions |
 
-## New
+## What's New
 
-**Live data**
+### Offline Disk Image Collection
 
-- TCP and UDP connections show the process name and the path of the program.
-- Network adapters show every IPv4 and IPv6 address, all gateways, DNS servers, state and link speed. ARP entries show their state and the name of the interface.
-- Members of every local group show their SID and kind (user, group, deleted account).
-- Sessions show the logon time, the last input and the idle time. New table `logon-sessions.csv`: every logon that Windows still knows, with time and type.
-- System facts show the time zone with its cities, the last boot time, the PowerShell versions, the computer maker and model, and the BIOS. New items `LIVE-HW` (hardware, serial numbers) and `LIVE-VOL` (health of volumes and disks).
-- BitLocker shows the lock state, the encrypted percentage and the kinds of key protectors. Recovery keys are still not collected.
+- **Mounted Image & External Drive Support (`--image`):** Run `c0f.exe --image E:` to collect forensic artifacts directly from a mounted disk image or an attached drive from another Windows host (see `docs/STEP-BY-STEP.md`).
 
-**Files**
+### Live System, Network & Session Data
 
-- The previous Windows (`Windows.old`): registry, event logs, Prefetch, Amcache, user profiles and more. Its parsed results are in files of their own, so they never mix with the current Windows.
-- Windows data: Windows Firewall logs (also in a folder set by policy), Store app registry files, user registry transaction files, `$UsnJrnl:$Max`, `$Tops:$T`, all SRUM and Timeline files, Windows Search data of each user, old task files and PowerShell scheduled jobs, Group Policy history, shortcuts on the Desktop and in the Start Menu, crash dumps in `C:\Windows`.
-- PowerShell: history of the 32-bit system profile, ISE autosave files, and transcripts in any folder of a fixed drive.
-- Browsers: open tabs and sessions, IndexedDB, Local Storage, Firefox bookmark backups, Internet Explorer history and cookies. New: Beta, Dev and Canary builds, Chromium, Yandex, Arc, the old Edge and others.
-- More remote access, chat, cloud storage and file transfer programs, more network scanners, and key logs of the Remcos remote access trojan.
-- Antivirus and EDR: log folders of Kaspersky, Palo Alto Cortex XDR, McAfee ePO and others. `security-products.csv` says for every product it finds whether log files of that product were found.
-- Temp folders: also `C:\Temp` and `Windows\SystemTemp`. New limit for all Temp files together (`temp_total_mb`, default 2048): programs and scripts first, then the newest files. What did not fit is listed.
-- User files table: owner and SHA-1. Folders that were moved, and OneDrive folders of a company, are included.
+- **Process-Mapped Network Connections:** TCP and UDP connection tables now resolve the owning process name and full executable path.
+- **Detailed Network Interfaces & ARP:** Network adapter output now lists all IPv4/IPv6 addresses, gateways, DNS servers, link states, and link speeds; ARP tables include neighbor state and interface name.
+- **Local Group Membership & SIDs:** Enumerates members of every local group alongside their SID and account type (user, group, or deleted account).
+- **Logon & Idle Sessions (`logon-sessions.csv`):** Active sessions report logon timestamp, last input time, and idle duration; a new `logon-sessions.csv` table records every logon session still tracked by Windows with timestamp and logon type.
+- **Hardware, Storage & System Facts:** System metadata now includes time zone with associated cities, last boot time, installed PowerShell versions, manufacturer/model, and BIOS details. Adds two new collectors: `LIVE-HW` (hardware inventory and serial numbers) and `LIVE-VOL` (volume and physical disk health).
+- **BitLocker Status:** Reports lock state, encryption percentage, and key protector types (recovery keys are intentionally not collected).
 
-**Containers**
+### Files, Browsers & Endpoint Security
 
-- Podman, with the same data as Docker. New for both: details and build history of every image, details of networks and volumes, changed files of every container.
-- **Container images are no longer saved.** The container question now covers the container filesystems and the volume data only. The answer in `c0f.conf` is now `containers_data`; the old name `containers_images` still works.
+- **Previous Windows Installation (`Windows.old`):** Collects and parses registry hives, event logs, Prefetch, Amcache, user profiles, and more from `Windows.old` into isolated output files so legacy artifacts never mix with the active OS.
+- **Expanded Windows Core Artifacts:** Captures Windows Firewall logs (including custom GPO-defined log paths), Store app registry hives, user registry transaction logs, `$UsnJrnl:$Max`, `$Tops:$T`, all SRUM and Windows Timeline databases, per-user Windows Search indexes, legacy task files, PowerShell scheduled jobs, Group Policy history, Desktop/Start Menu shortcuts, and crash dumps in `C:\Windows`.
+- **PowerShell History & Transcripts:** Adds 32-bit system profile history, PowerShell ISE autosave files, and PowerShell transcripts located anywhere on fixed drives.
+- **Expanded Browser & Profile Support:** Collects open tabs/sessions, IndexedDB, Local Storage, Firefox bookmark backups, and Internet Explorer history/cookies—now extended to Beta, Dev, and Canary channels, Chromium, Yandex, Arc, legacy Edge, and additional browsers.
+- **Remote Access, Chat, Cloud & Malware Artifacts:** Expands collection across remote access utilities, messengers, cloud sync clients, file transfer tools, network scanners, and Remcos RAT keystroke logs.
+- **AV / EDR Logs (`security-products.csv`):** Collects log directories for Kaspersky, Palo Alto Cortex XDR, McAfee ePO, and other security agents; `security-products.csv` tracks each detected product and indicates whether its log files were located.
+- **Temp Directory Caps (`temp_total_mb`):** Adds `C:\Temp` and `Windows\SystemTemp` and enforces a combined size limit across all temporary folders (default **2048 MB**), prioritizing executables and scripts first, followed by the newest files, while logging any omitted entries.
+- **Enhanced User File Inventory:** Records file owner and **SHA-1** hashes in the user files table, covering redirected user folders and corporate OneDrive directories.
 
-**Disk images**
+### Containers
 
-- `c0f.exe --image E:` collects from a mounted disk image or a disk of another computer. See `docs/STEP-BY-STEP.md`.
+- **Podman & Richer Container Metadata:** Adds full Podman collection matching Docker capabilities, and expands both Docker and Podman output to include image details and build histories, network and volume configurations, and per-container filesystem diffs (changed files).
+- **Changed Container Export (`containers_data`):** Full container base images are **no longer saved**. Container export now covers the filesystems of all containers (running and stopped) and volume data only. The `c0f.conf` setting has been renamed to `containers_data` (the legacy `containers_images` name remains supported for backward compatibility).
 
-## Fixed
+## Bug Fixes & Improvements
 
-- **DNS cache was empty or incomplete** on Windows 11 and Server 2022. It is now read through WMI, with the answers and their time to live. Older Windows versions use the earlier way.
-- An external disk that holds the C0F kit or output is no longer searched for databases and other files: they do not belong to the examined system.
-- The support log showed a wrong size for items that were not found.
-- The progress line showed nothing while the finished archive was hashed.
-- A disk without a USN change journal was reported as an error. It is now `NOT_FOUND`, with the remark that the journal was never created or was deleted.
+- **Fixed Empty/Incomplete DNS Cache on Modern Windows:** Resolved an issue on Windows 11 and Windows Server 2022 where the DNS client cache was empty or incomplete; C0F now queries DNS records and TTLs via WMI on modern builds while preserving legacy fallback behavior for older Windows versions.
+- **Excluded Kit & Output External Drives:** External drives hosting the C0F kit or output directory are now excluded from database and file searches so staging media artifacts do not pollute target evidence.
+- **Fixed Missing-Item Size Reporting:** Corrected support log entries that displayed inaccurate file sizes for items marked not found.
+- **Added Final Archive Hashing Progress:** The console progress indicator now updates visibly while computing the SHA-256 hash of the finished archive.
+- **Accurate USN Journal Status:** Volumes lacking a USN change journal now report `NOT_FOUND` (noting the journal was never created or was deleted) instead of throwing a collection error.
 
-## Tested
+## Validation & Test Coverage
 
-- Built with every compiler warning treated as an error. The structures used for network and session data are compared with the Windows SDK.
-- SHA-1 compared with a second program.
-- Run on Windows 11 and Windows Server 2022: self-test of 121 checks, full collection, file names and case fields made to break the report, very long paths, and Docker and Podman data. `--image` with the disk of another Windows on Windows 11.
-- 321 marker files, one for every new path, were planted on each system. All were collected.
-- Not run with this version: Windows 10, Windows Server 2012 R2 and 32-bit Windows. The RAM image was made, but not opened again in an analysis program; that code is unchanged since 0.4.2.
+- **Strict Build & SDK Verification:** Compiled with all compiler warnings treated as errors; network and session binary structures verified against official Windows SDK headers, and SHA-1 outputs cross-checked against an independent tool.
+- **Tested Platforms:** Validated on **Windows 11** and **Windows Server 2022** across 121 automated self-checks, full live collections, adversarial file names and report fields, deep/long paths, Docker and Podman data, and `--image` offline collection from a secondary Windows disk on Windows 11.
+- **Path Verification:** Planted 321 canary marker files covering every newly added artifact path on each test system; 100% were successfully collected.
+- **Untested in v0.4.3:** This version was not run on Windows 10, Windows Server 2012 R2, or 32-bit Windows. RAM acquisition was executed and verified to complete, though the resulting memory image was not re-opened in an external analysis suite (RAM capture code is unchanged from v0.4.2).
 
-## Known limits
+## Known Limitations
 
-- The log folders of Kaspersky, Cortex XDR and other products come from the documentation of the makers or from public lists, not from a test with the product.
-- Podman on Windows runs in a small Linux system of one user. C0F starts nothing: when it is not running, or belongs to another user, only the settings and the list of its disk files are collected.
-- `docker.exe` or `podman.exe` outside `Program Files` is started only from a copy, and only when its signature is valid.
-- With `--image`, times of drive setup logs are converted with the time zone of the computer that runs C0F.
-- Chrome-family browser data of accounts that are not logged on, and the newer Chrome format "v20", is not decrypted. Firefox data opens only without a primary password.
-- Interrupt and system call tables are visible only in the RAM image; C0F loads no driver for them.
-- Some antivirus products may flag a kit file as a false positive. See the README before you start.
+- **Vendor AV/EDR Paths:** Log directory paths for Kaspersky, Cortex XDR, and other third-party security agents are derived from vendor documentation and public references rather than live agent installations.
+- **Rootless/WSL Podman Behavior:** Because Podman on Windows runs inside a user-scoped Linux VM and C0F never starts background services on the host, only configuration files and disk file inventories are collected if Podman is stopped or owned by another user.
+- **Signature-Gated Container Binaries:** Any `docker.exe` or `podman.exe` located outside `Program Files` is executed only from an isolated copy and only after passing cryptographic signature verification.
+- **Offline `--image` Timestamps:** Device setup log timestamps collected in `--image` mode are converted using the local time zone of the forensic workstation running C0F.
+- **Encrypted Browser Secrets:** Chromium-family credentials for logged-off accounts and Chrome App-Bound Encryption (`v20`) secrets are not decrypted; Firefox credentials open only if no Primary Password is configured.
+- **Kernel Tables:** Interrupt and system call tables are visible only inside the RAM image; C0F loads no driver to read them. The only driver it loads is the signed WinPmem driver for the RAM image, which is removed afterwards.
+- **Antivirus False Positives:** Some endpoint security products may flag kit binaries as false positives—review the `README` before deployment.
 
-## Handle the result with care
+## Evidence Handling Warning
 
-The archive holds password hashes, readable browser passwords and cookies, keys and personal data, and its password is only the
-host name. Keep it on an encrypted or access-controlled disk. Authorized use only.
+> [!WARNING]
+> **Sensitive Data Notice:** The resulting `.7z` archive contains password hashes, readable browser credentials and cookies, cryptographic keys, and personal user data, encrypted solely with the target's **short hostname**. Keep all output on an encrypted or strictly access-controlled forensic drive. **For authorized incident response and forensic use only.**
